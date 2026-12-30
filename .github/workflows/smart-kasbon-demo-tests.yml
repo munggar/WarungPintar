@@ -54,6 +54,6 @@ jobs:
         with:
           deno-version: v2.x
       - name: Type-check platform-admin Edge Function
-        run: deno check releases/production/supabase/functions/platform-admin/index.ts
+        run: deno check --config releases/production/supabase/deno.json releases/production/supabase/functions/platform-admin/index.ts
       - name: Run complete test suite and verify production build
         run: npm run build
