@@ -1,4 +1,5 @@
 import { adminRequest, logout } from './supabase.js';
+import { renderAdminDashboard } from './admin-dashboard.js';
 import { openRecoveryEnvelope, encryptJson, decryptJson, makePasswordEnvelope, openPasswordEnvelope } from './crypto.js';
 
 function element(tag, text) {
@@ -72,11 +73,18 @@ function pagedList(parent,load,renderRow,placeholder,onNavigate=()=>{}) {
 }
 let adminNavigation;
 export async function showAdmin() {
+  document.body.classList.add('admin-mode');
   const view=document.querySelector('#view');
-  document.querySelector('#judul').textContent='Administrasi';
-  document.querySelector('#toko').textContent='WarungPintar';
-  document.querySelector('#nav').replaceChildren();
-  document.querySelector('#role').replaceChildren(button('Keluar',async()=>{try { await logout(); } finally { location.replace(location.pathname); }}));
+  document.querySelector('#judul').textContent='Dashboard';
+  document.querySelector('#toko').textContent='WARUNGPINTAR / PLATFORM ADMIN';
+  const nav=document.querySelector('#nav');
+  nav.replaceChildren();
+  nav.classList.add('admin-nav');
+  nav.setAttribute('aria-label','Navigasi administrator');
+  const role=document.querySelector('#role');
+  const roleLabel=element('span','Administrator');
+  roleLabel.className='chip admin-role-chip';
+  role.replaceChildren(roleLabel,button('Keluar',async()=>{try { await logout(); } finally { location.replace(location.pathname); }}));
   view.textContent='Memuat akun…';
   let accounts;
   try { accounts=await adminRequest({action:'summary'}); }
@@ -85,12 +93,11 @@ export async function showAdmin() {
     return;
   }
   const {users,stores,invites,self}=accounts;
-  const nav=document.querySelector('#nav');
   nav.dataset.count='5';
   const pages=new Map();
   const addPage=(id,title)=>{
     const panel=element('section');
-    panel.className='card admin-page';
+    panel.className='card admin-page admin-page-'+id;
     const link=element('a');
     link.href='#/admin/'+id;
     const glyph=element('span');
@@ -111,17 +118,15 @@ export async function showAdmin() {
     pages.set(link.hash,{panel,link,title});
     return panel;
   };
-  const home=addPage('beranda','Beranda');
+  const home=addPage('beranda','Dashboard');
   const storesPage=addPage('toko','Toko');
   const productsPage=addPage('produk','Produk');
   const accountsPage=addPage('akun','Akun');
   const invitesPage=addPage('undangan','Undangan');
-  home.append(element('h2','Ringkasan administrasi'));
-  for(const [id,label,count] of [['toko','Toko',stores],['akun','Akun',users],['undangan','Undangan aktif',invites]]){
-    const link=element('a',label+' · '+count);link.href='#/admin/'+id;link.className='btn';home.append(link);
-  }
+  let dashboardCounts={users,stores,invites};
   const loaders=new Map();
   const loaded=new Set();
+  loaders.set(home,()=>renderAdminDashboard(home,adminRequest,dashboardCounts));
   const draw=()=>{
     const active=pages.get(location.hash)||pages.values().next().value;
     for(const page of pages.values()){
@@ -142,14 +147,19 @@ export async function showAdmin() {
     const panel=action==='revoke'?invitesPage:accountsPage;
     await loaders.get(panel)();
     const totals=await adminRequest({action:'summary'});
-    for(const [index,key] of ['stores','users','invites'].entries()){
-      const link=home.querySelectorAll('a')[index];
-      link.textContent=link.textContent.split(' · ')[0]+' · '+totals[key];
+    dashboardCounts={users:totals.users,stores:totals.stores,invites:totals.invites};
+    loaded.delete(home);
+    if(location.hash==='#/admin/beranda'){
+      loaded.add(home);
+      await loaders.get(home)();
     }
-    for(const [other,refresh] of loaders) if(other!==panel) loaded.delete(other);
+    for(const [other,refresh] of loaders) if(other!==panel&&other!==home) loaded.delete(other);
 
   };
   accountsPage.append(element('h2','Akun dan anggota'));
+  const accountsDescription=element('p','Pantau status akun dan kelola akses anggota platform.');
+  accountsDescription.className='admin-page-description';
+  accountsPage.append(accountsDescription);
   const remote=collection=>(page,query)=>adminRequest({action:'page',collection,page,query});
   loaders.set(accountsPage,pagedList(accountsPage,remote('users'),u=>{
     const row=element('article'); row.className='admin-member';
@@ -168,6 +178,9 @@ export async function showAdmin() {
     return row;
   },'Cari email atau nama toko'));
   invitesPage.append(element('h2','Undangan aktif'));
+  const invitesDescription=element('p','Tinjau undangan yang belum digunakan dan cabut akses bila diperlukan.');
+  invitesDescription.className='admin-page-description';
+  invitesPage.append(invitesDescription);
   loaders.set(invitesPage,pagedList(invitesPage,remote('invites'),i=>{
     const row=element('article'); row.className='admin-member';
     const identity=element('div'); identity.append(element('strong',i.email),element('small',i.store));
@@ -175,13 +188,24 @@ export async function showAdmin() {
   },'Cari email atau nama toko'));
   for(const [page,productsOnly] of [[storesPage,false],[productsPage,true]]) {
   page.append(element('h2',productsOnly?'Barang per toko':'Data toko'));
+  const description=element('p',productsOnly?'Pilih toko untuk meninjau dan mengelola katalog produknya.':'Pilih toko untuk membuka data operasional yang tersedia bagi administrator.');
+  description.className='admin-page-description';
+  page.append(description);
   const editor=element('section');
   let selected;
-  loaders.set(page,pagedList(page,remote('stores'),store=>button(store.name,async()=>{
-    selected=store.id;
-    try{await openStore(store,editor,self,productsOnly);}
-    catch(error){if(selected===store.id)editor.replaceChildren(element('p',error.message));}
-  }),'Cari nama toko',()=>{selected=null;editor.replaceChildren();}));
+  loaders.set(page,pagedList(page,remote('stores'),store=>{
+    const row=element('article');
+    row.className='admin-member admin-store-row';
+    const identity=element('div');
+    identity.append(element('strong',store.name),element('small',productsOnly?'Katalog produk toko':'Data operasional toko'));
+    const action=button(productsOnly?'Kelola produk':'Lihat detail',async()=>{
+      selected=store.id;
+      try{await openStore(store,editor,self,productsOnly);}
+      catch(error){if(selected===store.id)editor.replaceChildren(element('p',error.message));}
+    });
+    row.append(identity,action);
+    return row;
+  },'Cari nama toko',()=>{selected=null;editor.replaceChildren();}));
   page.append(editor);
   }
   draw();
