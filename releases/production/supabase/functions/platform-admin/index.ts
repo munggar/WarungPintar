@@ -2,19 +2,88 @@ import { createClient } from 'npm:@supabase/supabase-js@2';
 import postgres from 'npm:postgres@3.4.7';
 import { guardRequest } from '../_shared/http.ts';
 
-const sql = postgres(Deno.env.get('SUPABASE_DB_URL')!, { prepare: false, max: 1 });
+const databaseUrl = Deno.env.get('SUPABASE_DB_URL');
+if (!databaseUrl) throw new Error('SUPABASE_DB_URL is not configured.');
+
+const createSqlClient = () => postgres(databaseUrl, {
+  prepare: false,
+  max: 1,
+  connect_timeout: 8,
+  idle_timeout: 15,
+  max_lifetime: 120,
+});
+let sql = createSqlClient();
+let connectionCheck: Promise<void> | null = null;
+
+function withTimeout<T>(operation: Promise<T>, milliseconds: number, message: string): Promise<T> {
+  let timer: number | undefined;
+  return Promise.race([
+    operation,
+    new Promise<T>((_, reject) => {
+      timer = setTimeout(() => reject(new Error(message)), milliseconds);
+    }),
+  ]).finally(() => {
+    if (timer !== undefined) clearTimeout(timer);
+  });
+}
+
+/**
+ * Edge Function isolates can be frozen between invocations, leaving a stale
+ * TCP socket in a module-scoped postgres.js pool. Probe before DB work and
+ * recycle the client once when the previous socket no longer responds.
+ */
+function ensureDatabaseConnection(): Promise<void> {
+  if (connectionCheck) return connectionCheck;
+
+  connectionCheck = (async () => {
+    const current = sql;
+    try {
+      await withTimeout(current`select 1`, 2500, 'Database preflight timed out.');
+      return;
+    } catch (firstError) {
+      console.warn('Admin database connection is stale; recycling client.', firstError instanceof Error ? firstError.message : String(firstError));
+      try {
+        await withTimeout(current.end({ timeout: 1 }), 1500, 'Closing stale database client timed out.');
+      } catch {
+        // The old socket may already be unusable. Replace it below regardless.
+      }
+
+      if (sql === current) sql = createSqlClient();
+      const replacement = sql;
+      try {
+        await withTimeout(replacement`select 1`, 4000, 'Database reconnect timed out.');
+      } catch (retryError) {
+        try {
+          await withTimeout(replacement.end({ timeout: 1 }), 1500, 'Closing failed database client timed out.');
+        } catch {
+          // Keep the request failure visible; the next invocation gets a fresh client.
+        }
+        if (sql === replacement) sql = createSqlClient();
+        throw new Error('Database Supabase tidak merespons setelah koneksi dibuat ulang.');
+      }
+    }
+  })().finally(() => {
+    connectionCheck = null;
+  });
+
+  return connectionCheck;
+}
+
 const auth = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, {auth:{persistSession:false}}).auth;
 Deno.serve(async req => {
   const {headers,response} = guardRequest(req);
   if (response) return response;
   const reply = (value: unknown,status=200) => Response.json(value,{status,headers});
+  let requestAction = 'unknown';
   try {
     const token=req.headers.get('authorization')?.match(/^Bearer (.+)$/i)?.[1];
     if (!token) return reply({error:'Silakan masuk.'},401);
     const {data:{user}}=await auth.getUser(token);
     if (!user) return reply({error:'Sesi tidak valid.'},401);
     const body=await req.json();
+    requestAction = typeof body?.action === 'string' ? body.action : 'unknown';
     if(body.action==='grant'){
+      await ensureDatabaseConnection();
       if(typeof body.key!=='string'||!/^[A-Za-z0-9+/]{43}=$/.test(body.key)) return reply({error:'Kunci tidak valid.'},400);
       const done=await sql.begin(async tx=>{
         const [store]=await tx`select id from public.stores where id=${body.id} and owner_id=${user.id} for update`;
@@ -28,6 +97,7 @@ Deno.serve(async req => {
       return done?reply({ok:true}):reply({error:'Akses pemilik diperlukan.'},403);
     }
     if (user.app_metadata.platform_admin !== true || !user.email_confirmed_at) return reply({error:'Akses admin diperlukan.'},403);
+    if (!['enable','disable','delete'].includes(body.action)) await ensureDatabaseConnection();
     const {action,id,revision,iv,ciphertext}=body;
     if(action==='summary'){
       const [summary]=await sql`select (select count(*) from auth.users)::int as users,(select count(*) from public.stores)::int as stores,(select count(*) from public.store_invites where accepted_at is null and expires_at>now())::int as invites`;
@@ -91,5 +161,12 @@ Deno.serve(async req => {
       if(result.error) return reply({error:'Supabase menolak perubahan akun. Periksa kepemilikan data dan berkas.'},409);
     } else return reply({error:'Aksi tidak dikenal.'},400);
     return reply({ok:true});
-  } catch { return reply({error:'Permintaan admin gagal.'},400); }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    console.error('platform-admin request failed', { action: requestAction, message });
+    const databaseUnavailable = /database supabase tidak merespons/i.test(message);
+    return databaseUnavailable
+      ? reply({error:'Database admin sedang tidak merespons. Silakan coba lagi.'},503)
+      : reply({error:'Permintaan admin gagal.'},400);
+  }
 });

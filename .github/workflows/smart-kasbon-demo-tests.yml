@@ -49,5 +49,11 @@ jobs:
           cache: npm
       - name: Install dependencies
         run: npm ci
+      - name: Set up Deno
+        uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - name: Type-check platform-admin Edge Function
+        run: deno check releases/production/supabase/functions/platform-admin/index.ts
       - name: Run complete test suite and verify production build
         run: npm run build
