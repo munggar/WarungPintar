@@ -55,20 +55,16 @@ test('notification verification binds the order and amount to the merchant secre
   assert.equal(await validNotification(payload, 'other-store'), false);
 });
 
-test('dynamic invoices only update the matching sale and return inventory once on expiry', async () => {
+test('static QRIS confirmations update one sale and return inventory once on cancellation', async () => {
   await db.configureVault(await createVaultKey(), 'qris-tests');
   await db.put('products', { id: 'p', stok: 2 });
-  for (const state of ['paid', 'closed']) {
-    const sale = { id: state, metode: 'qris', qrisProvider: 'midtrans', statusPembayaran: 'menunggu_konfirmasi',
+  for (const status of ['berhasil', 'dibatalkan']) {
+    const sale = { id: status, metode: 'qris', statusPembayaran: 'menunggu_konfirmasi',
       items: [{ productId: 'p', qty: 1, hargaJual: invoice.amount }] };
     await db.put('sales', sale);
-    const result = { saleId: sale.id, amount: invoice.amount, state, resolvedAt: '2026-12-30T06:40:15.000Z' };
-    const status = state === 'paid' ? 'berhasil' : 'dibatalkan';
-    await assert.rejects(db.transitionQrisSale(sale.id, status));
-    await assert.rejects(db.transitionQrisSale(sale.id, status, 'Midtrans', { ...result, amount: 1 }));
-    const attempts = await Promise.allSettled(Array.from({ length: 2 }, () => db.transitionQrisSale(sale.id, status, 'Midtrans', result)));
+    const attempts = await Promise.allSettled(Array.from({ length: 2 }, () => db.transitionQrisSale(sale.id, status, 'Kasir')));
     assert.equal(attempts.filter(a => a.status === 'fulfilled').length, 1);
-    assert.equal((await db.all('products'))[0].stok, state === 'paid' ? 2 : 3);
+    assert.equal((await db.all('products'))[0].stok, status === 'berhasil' ? 2 : 3);
     assert.equal((await db.all('sales')).find(s => s.id === sale.id).statusPembayaran, status);
   }
 });
