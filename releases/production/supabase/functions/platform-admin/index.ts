@@ -1,0 +1,46 @@
+import { createClient } from 'npm:@supabase/supabase-js@2';
+import postgres from 'npm:postgres@3.4.7';
+import { guardRequest } from '../_shared/http.ts';
+
+const sql = postgres(Deno.env.get('SUPABASE_DB_URL')!, { prepare: false, max: 1 });
+const auth = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, {auth:{persistSession:false}}).auth;
+Deno.serve(async req => {
+  const {headers,response} = guardRequest(req);
+  if (response) return response;
+  const reply = (value: unknown,status=200) => Response.json(value,{status,headers});
+  try {
+    const token=req.headers.get('authorization')?.match(/^Bearer (.+)$/i)?.[1];
+    if (!token) return reply({error:'Silakan masuk.'},401);
+    const {data:{user}}=await auth.getUser(token);
+    if (!user || user.app_metadata.platform_admin !== true || !user.email_confirmed_at) return reply({error:'Akses admin diperlukan.'},403);
+    const {action,id,revision,iv,ciphertext}=await req.json();
+    if (action==='list') return reply({
+      users:await sql`select u.id,u.email,u.banned_until>now() as disabled,m.role,s.name as store from auth.users u left join public.store_members m on m.user_id=u.id left join public.stores s on s.id=m.store_id order by u.created_at desc`,
+      invites:await sql`select i.id,i.email,s.name as store from public.store_invites i join public.stores s on s.id=i.store_id where accepted_at is null and expires_at>now()`,
+      stores:await sql`select id,name from public.stores order by name`,self:user.id
+    });
+    if (typeof id!=='string' || !/^[0-9a-f-]{36}$/i.test(id) || id===user.id) return reply({error:'Target tidak valid.'},400);
+    if (action==='read') {
+      const [row]=await sql`select revision,iv,ciphertext,recovery_salt,recovery_iv,recovery_wrapped_key from public.store_data where store_id=${id}`;
+      return row?reply(row):reply({error:'Belum ada data tersinkron.'},404);
+    }
+    if (action==='save') {
+      if (!Number.isSafeInteger(revision)||typeof ciphertext!=='string'||typeof iv!=='string'||iv.length!==16) return reply({error:'Data tidak valid.'},400);
+      const rows=await sql`update public.store_data set ciphertext=${ciphertext},iv=${iv},revision=revision+1,updated_at=now(),updated_by=${user.id} where store_id=${id} and revision=${revision} returning revision`;
+      return rows.length?reply(rows[0]):reply({error:'Data toko berubah. Buka kembali transaksi.'},409);
+    }
+    if(action==='revoke') await sql`delete from public.store_invites where id=${id} and accepted_at is null`;
+    else if(action==='remove') await sql.begin(async tx=>{
+      const [m]=await tx`select store_id from public.store_members where user_id=${id} and role='assistant' for update`;
+      if(!m) throw Error();
+      await tx`delete from public.key_envelopes where user_id=${id} and store_id=${m.store_id}`;
+      await tx`delete from public.store_invites where store_id=${m.store_id} and lower(email)=(select lower(email) from auth.users where id=${id})`;
+      await tx`delete from public.store_members where user_id=${id} and role='assistant'`;
+    });
+    else if (['enable','disable','delete'].includes(action)) {
+      const result=action==='delete'?await auth.admin.deleteUser(id):await auth.admin.updateUserById(id,{ban_duration:action==='disable'?'876000h':'none'});
+      if(result.error) return reply({error:'Supabase menolak perubahan akun. Periksa kepemilikan data dan berkas.'},409);
+    } else return reply({error:'Aksi tidak dikenal.'},400);
+    return reply({ok:true});
+  } catch { return reply({error:'Permintaan admin gagal.'},400); }
+});

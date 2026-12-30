@@ -1,3 +1,4 @@
+import { showAdmin } from './platform-admin.js';
 import * as db from './db.js';
 import * as L from './logic.js';
 import { createXlsx } from './xlsx.js';
@@ -238,7 +239,8 @@ async function submitAuth(form) {
   }
   try {
     if (S.authFlow?.invite || S.authFlow?.passwordRecovery) {
-      await supabase.updatePassword(password);
+      const updated = await supabase.updatePassword(password);
+      if (updated?.app_metadata?.platform_admin === true) { S.authFlow = null; return await showAdmin(); }
       S.authFlow = null;
       return await completeLogin(password, recovery);
     }
@@ -255,7 +257,8 @@ async function submitAuth(form) {
       await completeLogin(password, recovery, { startEmpty: true, registeredEmail: email });
       return;
     } else {
-      await supabase.login(email, password);
+      const session = await supabase.login(email, password);
+      if (session.user?.app_metadata?.platform_admin === true) return await showAdmin();
     }
     S.authNeedsConfirmation = false;
     const newRegistration = supabase.isNewRegistration(email);
@@ -1726,6 +1729,8 @@ async function init() {
     } else if (authState?.invite || authState?.passwordRecovery) {
       S.authFlow = { invite: authState.invite, passwordRecovery: authState.passwordRecovery, email: authState.user.email };
       renderAuth(authState.invite ? 'Anda diundang untuk bergabung ke toko. Buat kata sandi dan masukkan kunci pemulihan yang diberikan oleh pemilik.' : 'Buat kata sandi baru. Kunci pemulihan diperlukan untuk membuka data terenkripsi.');
+    } else if (authState?.user?.app_metadata?.platform_admin === true) {
+      await showAdmin();
     } else if (authState?.user) {
       S.authEmail = authState.user.email || '';
       try {

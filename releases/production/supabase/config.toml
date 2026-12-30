@@ -14,3 +14,6 @@ verify_jwt = false
 # Cashier sessions and Midtrans notification signatures are validated in the function.
 [functions.qris-invoice]
 verify_jwt = false
+
+[functions.platform-admin]
+verify_jwt = false

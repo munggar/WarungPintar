@@ -330,3 +330,8 @@ export function clearSession() {
 export function getAccessToken() {
   return savedSession()?.access_token || null;
 }
+
+export async function adminRequest(payload) {
+  const {result} = await request('/functions/v1/platform-admin', {method:'POST', body:JSON.stringify(payload)});
+  return result;
+}

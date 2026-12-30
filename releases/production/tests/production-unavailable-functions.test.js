@@ -13,6 +13,7 @@ const productionFunctionRoutes = new Set([
   'invite-assistant',
   'assistant-access',
   'qris-invoice',
+  'platform-admin',
 ]);
 
 async function listJavaScriptFiles(directory) {
