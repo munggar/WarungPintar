@@ -1,8 +1,5 @@
 # WarungPintar
 
-Rilis produksi mendukung QRIS dinamis per transaksi melalui Midtrans. Kasir dapat menampilkan atau mengunduh QR dan menerima konfirmasi pembayaran otomatis. Petunjuk aktivasi merchant dan webhook tersedia di [panduan produksi](releases/production/PRODUCTION.md#qris-dinamis-di-kasir). Keterangan QRIS statis di bawah berlaku untuk aplikasi lama di root repositori.
-
-
 **WarungPintar** adalah aplikasi web progresif (*Progressive Web App/PWA*) untuk membantu warung dan UMKM mencatat penjualan, mengelola persediaan, memantau pengeluaran, serta mengelola piutang pelanggan. Aplikasi menggunakan Supabase untuk autentikasi dan sinkronisasi data. Setelah akun dibuka pada perangkat, pencatatan dapat dilanjutkan secara offline, dengan data lokal yang disimpan dalam bentuk terenkripsi.
 
 Proyek ini dikembangkan untuk **Kompetisi Mahasiswa Muhammadiyah (KMM) AST-PTMA**, cabang **Pengembangan Aplikasi Perangkat Lunak**.

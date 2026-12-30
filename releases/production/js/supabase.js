@@ -278,6 +278,14 @@ export async function update(table, query, value) {
   return result;
 }
 
+export async function uploadStoreQris(storeId, file) {
+  await request(`/storage/v1/object/store-qris/${encodeURIComponent(storeId)}/qris-image`, {
+    method: 'POST',
+    headers: { 'Content-Type': file.type, 'x-upsert': 'true' },
+    body: file,
+  });
+}
+
 export async function downloadStoreQris(storeId) {
   try {
     const { result } = await request(
@@ -321,62 +329,4 @@ export function clearSession() {
 
 export function getAccessToken() {
   return savedSession()?.access_token || null;
-}
-
-export async function qrisInvoice(action, storeId, saleId, amount, image = false) {
-  const { result } = await request('/functions/v1/qris-invoice', {
-    method: 'POST', body: JSON.stringify({ action, storeId, saleId, amount, image }),
-  });
-  if (result?.saleId !== saleId || result.amount !== amount || !['pending', 'paid', 'closed'].includes(result.state)) {
-    throw new Error('Status tagihan QRIS tidak sesuai.');
-  }
-  if (result.state === 'pending' && (image || action === 'create') && !/^data:image\/png;base64,[\w+/=]+$/.test(result.image || '')) {
-    throw new Error('Kode QR belum tersedia.');
-  }
-  return result;
-}
-
-export async function merchantConnection(storeId, credentials) {
-  const { result } = await request('/functions/v1/qris-invoice', {
-    method: 'POST',
-    body: JSON.stringify(credentials
-      ? { action: 'connect-merchant', storeId, serverKey: credentials.serverKey.trim(), signatureSecret: credentials.signatureSecret.trim() }
-      : { action: 'merchant-status', storeId }),
-  });
-  if (typeof result?.configured !== 'boolean' || (credentials && !result.configured)) throw new Error('Koneksi merchant belum tersimpan.');
-  return { configured: result.configured };
-}
-
-export async function doitMerchant(action, storeId) {
-  if (!['doit-status', 'doit-onboard'].includes(action)) throw new Error('Aksi merchant doit.id tidak valid.');
-  const { result } = await request('/functions/v1/qris-invoice', {
-    method: 'POST',
-    body: JSON.stringify({ action, storeId }),
-  });
-  const merchant = result?.merchant;
-  if (result?.provider !== 'doit' || result.environment !== 'sandbox' ||
-      (merchant && (typeof merchant.merchantId !== 'string' || typeof merchant.status !== 'string')) ||
-      (merchant?.onboardingUrl && !/^https:\/\/doit\.id\//.test(merchant.onboardingUrl))) {
-    throw new Error('Status merchant doit.id tidak sesuai.');
-  }
-  return { environment: result.environment, merchant: merchant || null };
-}
-
-export async function doitQrisInvoice(action, storeId, saleId, amount, image = false) {
-  const serverAction = action === 'create' ? 'doit-create-invoice' : action === 'status' ? 'doit-payment-status' : '';
-  if (!serverAction) throw new Error('Aksi tagihan doit.id tidak valid.');
-  const { result } = await request('/functions/v1/qris-invoice', {
-    method: 'POST',
-    body: JSON.stringify({ action: serverAction, storeId, saleId, amount, image }),
-  });
-  if (result?.provider !== 'doit' || result.saleId !== saleId || result.amount !== amount ||
-      !['pending', 'paid', 'expired', 'failed'].includes(result.state) ||
-      (result.hostedUrl && !/^https:\/\/pay\.doit\.id\//.test(result.hostedUrl))) {
-    throw new Error('Status tagihan QRIS doit.id tidak sesuai.');
-  }
-  if (result.state === 'pending' && (image || action === 'create') &&
-      !/^data:image\/png;base64,[\w+/=]+$/.test(result.image || '')) {
-    throw new Error('Kode QR belum tersedia.');
-  }
-  return result;
 }

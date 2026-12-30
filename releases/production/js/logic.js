@@ -218,10 +218,7 @@ export function receiptText(sale, toko) {
   lines.push('', `Total: ${rupiah(total)}`, `Bayar: ${sale.metode.toUpperCase()}`);
   if (sale.metode === 'tunai' && sale.diterima) lines.push(`Diterima: ${rupiah(sale.diterima)}`, `Kembali: ${rupiah(sale.diterima - total)}`);
   if (sale.metode === 'kasbon') lines.push('Dicatat sebagai kasbon.');
-  if (sale.metode === 'qris' && sale.statusPembayaran === 'menunggu_konfirmasi') {
-    lines.push(sale.qrisProvider === 'doit' ? 'Menunggu konfirmasi dari doit.id.'
-      : sale.qrisProvider === 'midtrans' ? 'Menunggu konfirmasi dari Midtrans.' : 'Pembayaran QRIS menunggu verifikasi manual.');
-  }
+  if (sale.metode === 'qris' && sale.statusPembayaran === 'menunggu_konfirmasi') lines.push('Pembayaran QRIS menunggu verifikasi manual.');
   if (sale.dibayarPada) lines.push(`Dikonfirmasi: ${formatWib(sale.dibayarPada)}`);
   lines.push('', 'Terima kasih.');
   return lines.join('\n');

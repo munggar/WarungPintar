@@ -1,4 +1,3 @@
-import { saleTotal } from './logic.js';
 import { decryptJson, encryptJson } from './crypto.js';
 
 // Legacy object stores are kept for one-time migration; active data lives in one encrypted vault.
@@ -294,7 +293,7 @@ export function recordPurchase(purchase, newProduct = null) {
   });
 }
 
-export async function transitionQrisSale(id, status, verifiedBy = '', invoice = null) {
+export async function transitionQrisSale(id, status, verifiedBy = '') {
   if (!['berhasil', 'dibatalkan'].includes(status)) throw new Error('Status QRIS tidak valid.');
   let updated;
   await atomic(['sales', 'products'], (store) => {
@@ -304,19 +303,12 @@ export async function transitionQrisSale(id, status, verifiedBy = '', invoice = 
       if (!sale || sale.metode !== 'qris' || sale.statusPembayaran !== 'menunggu_konfirmasi') {
         throw new Error('Transaksi QRIS tidak lagi menunggu konfirmasi.');
       }
-      if (sale.qrisProvider || invoice) {
-        const expected = status === 'berhasil' ? 'paid' : sale.qrisProvider === 'midtrans' ? 'closed' : null;
-        if (!['midtrans', 'doit'].includes(sale.qrisProvider) || invoice?.state !== expected || invoice.saleId !== id ||
-            invoice.amount !== saleTotal(sale) || !Number.isFinite(Date.parse(invoice.resolvedAt))) {
-          throw new Error('Perubahan status memerlukan konfirmasi penyedia pembayaran untuk tagihan ini.');
-        }
-      }
       updated = { ...sale, statusPembayaran: status };
       if (status === 'berhasil') {
-        updated.dibayarPada = invoice?.resolvedAt || new Date().toISOString();
+        updated.dibayarPada = new Date().toISOString();
         updated.diverifikasiOleh = verifiedBy;
       } else {
-        updated.dibatalkanPada = invoice?.resolvedAt || new Date().toISOString();
+        updated.dibatalkanPada = new Date().toISOString();
         for (const item of sale.items) adjustStock(store, item.productId, item.qty);
       }
       store('sales').put(updated);
