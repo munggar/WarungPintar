@@ -2,6 +2,7 @@ import { createServer } from 'node:http';
 import { readFile, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { PRODUCTION_SUPABASE_URL } from '../releases/production/js/config.js';
 
 const ROOT = fileURLToPath(new URL('../', import.meta.url));
 const OUTPUT_DIR = path.join(ROOT, 'dist-production');
@@ -96,6 +97,10 @@ function sendResponse(response, statusCode, body, headers = {}, isHead = false) 
     'Content-Length': payload.length,
     'Content-Type': 'text/plain; charset=utf-8',
     'X-Content-Type-Options': 'nosniff',
+    'X-Frame-Options': 'DENY',
+    'Referrer-Policy': 'no-referrer',
+    'Permissions-Policy': 'camera=(self), microphone=(), geolocation=()',
+    'Content-Security-Policy': `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' ${PRODUCTION_SUPABASE_URL}; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'`,
     ...headers,
   });
   response.end(isHead ? undefined : payload);

@@ -6,11 +6,12 @@ import { fileURLToPath } from 'node:url';
 import {
   buildBarcodeScanner, copyJavaScriptModules, verifyJavaScriptDependencies, verifyStaticAssetReferences,
 } from './build-render-staging.mjs';
-import { PRODUCTION_SUPABASE_PUBLISHABLE_KEY, PRODUCTION_SUPABASE_URL } from '../js/config.js';
+import { PRODUCTION_SUPABASE_PUBLISHABLE_KEY, PRODUCTION_SUPABASE_URL } from '../releases/production/js/config.js';
 
 const ROOT = fileURLToPath(new URL('../', import.meta.url));
+const RELEASE_DIR = path.join(ROOT, 'releases', 'production');
 const OUTPUT_DIR = path.join(ROOT, 'dist-production');
-const PRODUCTION_PROJECT_REF = 'skvskjrhhekwvkwuxjec';
+const PRODUCTION_PROJECT_REF = 'vlfnwihjduzbfugyemjx';
 
 function fail(message) { throw new Error(message); }
 async function exists(filePath) {
@@ -81,9 +82,7 @@ function versionProductionAssets(indexHtml, manifest, serviceWorker, buildId) {
   if (!versionPattern.test(serviceWorker) || !filesPattern.test(serviceWorker)) {
     fail('Format service worker berubah; cache production tidak dapat diperbarui dengan aman.');
   }
-  serviceWorker = serviceWorker
-    .replace(versionPattern, "const VERSI = 'warungpintar-production-" + buildId + "';")
-    .replace(filesPattern, "const BERKAS = ['./js/barcode-scanner.js',");
+  serviceWorker = serviceWorker.replace(versionPattern, "const VERSI = 'warungpintar-production-" + buildId + "';");
   return { indexHtml, manifest, serviceWorker };
 }
 
@@ -140,13 +139,12 @@ export async function buildRenderProduction(outputDir = OUTPUT_DIR) {
   await mkdir(tempDir);
   try {
     for (const file of ['index.html', 'manifest.webmanifest', 'sw.js', 'THIRD_PARTY_NOTICES.txt']) {
-      await cp(path.join(ROOT, file), path.join(tempDir, file));
+      await cp(path.join(RELEASE_DIR, file), path.join(tempDir, file));
     }
-    for (const directory of ['css', 'icons']) {
-      await cp(path.join(ROOT, directory), path.join(tempDir, directory), { recursive: true });
-    }
+    await cp(path.join(RELEASE_DIR, 'css'), path.join(tempDir, 'css'), { recursive: true });
+    await cp(path.join(ROOT, 'icons'), path.join(tempDir, 'icons'), { recursive: true });
     const jsOutputDir = path.join(tempDir, 'js');
-    await copyJavaScriptModules(path.join(ROOT, 'js'), jsOutputDir, { sanitizeProductionConfig: false });
+    await copyJavaScriptModules(path.join(RELEASE_DIR, 'js'), jsOutputDir, { sanitizeProductionConfig: false });
     await buildBarcodeScanner(esbuild, path.join(jsOutputDir, 'barcode-scanner.js'));
     const hash = createHash('sha256');
     hash.update('production:' + config.projectRef);

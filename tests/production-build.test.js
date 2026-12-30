@@ -6,7 +6,7 @@ import path from 'node:path';
 import {
   PRODUCTION_SUPABASE_PUBLISHABLE_KEY,
   PRODUCTION_SUPABASE_URL,
-} from '../js/config.js';
+} from '../releases/production/js/config.js';
 import {
   buildRenderProduction,
   validateProductionBuildConfig,
@@ -17,7 +17,7 @@ test('production config accepts only the approved Supabase project and publishab
   assert.equal(validateProductionBuildConfig({
     url: PRODUCTION_SUPABASE_URL,
     publishableKey: PRODUCTION_SUPABASE_PUBLISHABLE_KEY,
-  }).projectRef, 'skvskjrhhekwvkwuxjec');
+  }).projectRef, 'vlfnwihjduzbfugyemjx');
   assert.throws(() => validateProductionBuildConfig({
     url: 'https://unkmykhwddwhbtuioqrg.supabase.co',
     publishableKey: PRODUCTION_SUPABASE_PUBLISHABLE_KEY,
@@ -38,7 +38,7 @@ test('production output is built atomically, verified and reused only when ident
   const verified = await verifyProductionOutput(output);
   assert.deepEqual(verified, {
     environment: 'production',
-    projectRef: 'skvskjrhhekwvkwuxjec',
+    projectRef: 'vlfnwihjduzbfugyemjx',
     buildId: first.buildId,
   });
   const html = await readFile(path.join(output, 'index.html'), 'utf8');

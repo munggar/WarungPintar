@@ -1,0 +1,28 @@
+# Menayangkan WarungPintar
+
+Frontend ditujukan ke `https://warungpintar-jjd1.onrender.com`. Domain tersebut merupakan web service Render yang mengikuti branch `main` pada `munggar/WarungPintar`. Backend Supabase `vlfnwihjduzbfugyemjx` sudah aktif dan skema aplikasi sudah terpasang.
+
+## Frontend
+
+1. Render memakai repositori `munggar/WarungPintar` branch `main` sebagai Web Service.
+2. Gunakan `npm ci && npm run build` untuk memasang dependensi dan membuat `dist-production`. Jalankan `npm start` dan gunakan `/health` untuk pemeriksaan kesehatan. Build produksi mengambil frontend dari direktori `releases/production`.
+3. Server menerapkan header berikut secara langsung. Gunakan konfigurasi yang sama bila frontend dipindah ke Static Site. [Panduan header Render](https://render.com/docs/static-site-headers)
+
+| Path | Header | Nilai |
+| --- | --- | --- |
+| `/*` | `X-Content-Type-Options` | `nosniff` |
+| `/*` | `X-Frame-Options` | `DENY` |
+| `/*` | `Referrer-Policy` | `no-referrer` |
+| `/*` | `Permissions-Policy` | `camera=(self), microphone=(), geolocation=()` |
+| `/*` | `Content-Security-Policy` | `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' https://vlfnwihjduzbfugyemjx.supabase.co; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'` |
+| `/sw.js` | `Cache-Control` | `no-cache` |
+
+## Supabase
+
+Migrasi database untuk proyek Supabase baru ada di `releases/production/supabase/migrations/`. Riwayat Supabase sebelum migrasi proyek tetap tersimpan di `supabase/` pada root repositori. Frontend produksi memakai publishable key di `releases/production/js/config.js`.
+
+Aktifkan konfirmasi email dan atur **Site URL** ke `https://warungpintar-jjd1.onrender.com` di [URL Configuration](https://supabase.com/dashboard/project/vlfnwihjduzbfugyemjx/auth/url-configuration). Izinkan `https://warungpintar-jjd1.onrender.com/` dan `https://warungpintar-jjd1.onrender.com/index.html` sebagai redirect karena PWA terpasang dapat dibuka dari kedua alamat. Untuk pengembangan lokal, tambahkan `http://localhost:8080/` dan lakukan pengujian undangan di origin yang diizinkan pada deployment fungsi. Atur SMTP produksi untuk pengiriman email ke pengguna. [Dokumentasi redirect Auth](https://supabase.com/docs/guides/auth/redirect-urls)
+
+Empat Edge Functions sudah aktif. `invite-assistant` dan `assistant-access` memeriksa sesi dan keanggotaan pemilik di server. `register-owner` serta `reset-password` mengembalikan HTTP 410 untuk klien lama. Jika domain berubah, perbarui origin fungsi, `APP_URL` jika digunakan, dan URL konfigurasi Auth secara bersamaan.
+
+Sebelum digunakan pelanggan, lakukan satu siklus pendaftaran pemilik, verifikasi email, login, pemulihan password, undangan asisten, dan pencabutan akses dengan akun uji. Periksa upload serta unduh QRIS privat, transaksi penjualan dan kasbon, dan konflik sinkronisasi dua perangkat. Hasil uji otomatis dan database dirangkum di [SECURITY_AUDIT.md](SECURITY_AUDIT.md).

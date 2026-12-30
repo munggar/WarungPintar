@@ -1,0 +1,12 @@
+[functions.register-owner]
+verify_jwt = false
+
+[functions.reset-password]
+verify_jwt = false
+
+# These functions validate the caller with auth.getUser() before privileged work.
+[functions.invite-assistant]
+verify_jwt = false
+
+[functions.assistant-access]
+verify_jwt = false

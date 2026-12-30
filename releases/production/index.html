@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src &#39;self&#39;; script-src &#39;self&#39;; style-src &#39;self&#39; &#39;unsafe-inline&#39;; img-src &#39;self&#39; data: blob:; connect-src &#39;self&#39; https://vlfnwihjduzbfugyemjx.supabase.co; object-src &#39;none&#39;; base-uri &#39;none&#39;; form-action &#39;self&#39;">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#1f3f9c">
+  <meta name="description" content="WarungPintar: pencatatan penjualan, stok, kasbon, dan laporan untung rugi untuk warung dan UMKM. Bisa dipakai tanpa internet.">
+  <link rel="manifest" href="manifest.webmanifest?v=47">
+  <link rel="icon" sizes="192x192" href="icons/icon-192.png?v=47">
+  <link rel="apple-touch-icon" sizes="192x192" href="icons/icon-192.png?v=47">
+  <link rel="apple-touch-startup-image" media="(device-width: 390px) and (device-height: 844px) and (-webkit-device-pixel-ratio: 3)" href="icons/splash-1170x2532.png?v=47">
+  <link rel="apple-touch-startup-image" media="(device-width: 375px) and (device-height: 812px) and (-webkit-device-pixel-ratio: 3)" href="icons/splash-1125x2436.png?v=47">
+  <link rel="apple-touch-startup-image" media="(min-device-width: 768px)" href="icons/splash-2048x2732.png?v=47">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Warung Pintar">
+  <link rel="stylesheet" href="css/style.css?v=47">
+  <title>Warung Pintar</title>
+</head>
+<body>
+  <div id="app-splash" class="app-splash" role="presentation" aria-hidden="true">
+    <div class="app-splash-brand">
+      <img src="icons/logo-reference.png?v=47" alt="Warung Pintar - Belanja Mudah, Warung Makin Maju" width="1087" height="768">
+    </div>
+  </div>
+  <header class="top no-print">
+    <div><p class="brand" id="toko">WarungPintar</p><h1 id="judul">Beranda</h1></div>
+    <div class="top-r"><span id="net" class="chip ok">Online</span><span id="sync"></span><span id="role"></span></div>
+  </header>
+  <main id="view" aria-live="polite"><p class="muted">Memuat...</p></main>
+  <nav id="nav" class="bottom no-print" aria-label="Menu utama"></nav>
+  <dialog id="dlg"></dialog>
+  <div id="toast" class="toast" role="status"></div>
+  <noscript><p>WarungPintar membutuhkan JavaScript.</p></noscript>
+  <script type="module" src="js/app.js?v=47"></script>
+</body>
+</html>
