@@ -36,32 +36,26 @@ Atur **Site URL** ke `https://warungpintar-jjd1.onrender.com` di [URL Configurat
 
 Empat Edge Functions sudah aktif. `invite-assistant` dan `assistant-access` memeriksa sesi dan keanggotaan pemilik di server. `register-owner` serta `reset-password` mengembalikan HTTP 410 untuk klien lama. Jika domain berubah, perbarui origin fungsi, `APP_URL` jika digunakan, dan URL konfigurasi Auth secara bersamaan.
 
-Sebelum digunakan pelanggan, lakukan satu siklus pendaftaran pemilik, verifikasi email, login, pemulihan password, undangan asisten, dan pencabutan akses dengan akun uji. Periksa upload serta unduh QRIS privat, transaksi penjualan dan kasbon, dan konflik sinkronisasi dua perangkat. Hasil uji otomatis dan database dirangkum di [SECURITY_AUDIT.md](SECURITY_AUDIT.md).
+Sebelum digunakan pelanggan, lakukan satu siklus pendaftaran pemilik, verifikasi email, login, pemulihan password, undangan asisten, dan pencabutan akses dengan akun uji. Periksa koneksi merchant milik toko, transaksi penjualan dan kasbon, dan konflik sinkronisasi dua perangkat. Hasil uji otomatis dan database dirangkum di [SECURITY_AUDIT.md](SECURITY_AUDIT.md).
 
 ## QRIS dinamis di kasir
 
 Kasir memilih QRIS lalu **Buat tagihan QRIS**. Nominal pada QR berasal dari total penjualan dalam rupiah. Pelanggan dapat memindai atau mengunduh QR. Stok dicadangkan setelah kode berhasil diterbitkan. Tagihan masuk laporan setelah Midtrans mengonfirmasi pembayaran. Jika Midtrans melaporkan kedaluwarsa, ditolak, atau dibatalkan, aplikasi mengembalikan stok saat data toko dibuka. Tagihan statis yang dibuat sebelum pembaruan tetap dapat diselesaikan di daftar transaksi tertunda.
 
-### Aktivasi merchant
+### Aktivasi oleh pemilik toko
 
-1. Aktifkan QRIS Core API pada akun Midtrans penerima dana untuk masing-masing toko. Cocokkan UUID toko di tabel `public.stores` dengan akun merchant yang benar.
-2. Jalankan Supabase CLI dari direktori `releases/production`. Tautkan ke proyek yang dituju dengan `supabase link --project-ref vlfnwihjduzbfugyemjx`, periksa `supabase db push --dry-run`, lalu jalankan `supabase db push`. Migrasi `20261230060000_qris_invoices.sql` menyimpan nominal, referensi penyedia, dan status per tagihan. Akses tabel dibatasi pada backend.
-3. Di **Supabase → Edge Functions → Secrets**, simpan secret `QRIS_MERCHANTS_JSON` sebagai pemetaan UUID toko ke kredensial. Contoh struktur dengan nilai pengganti:
+1. Daftar atau masuk ke akun pemilik WarungPintar.
+2. Gunakan akun merchant Midtrans milik toko yang sudah mengaktifkan QRIS Core API Production dan mengatur rekening pencairan di Midtrans.
+3. Di WarungPintar buka **Menu → Pengaturan → QRIS dinamis → Hubungkan Midtrans**. Masukkan **Server Key** dengan izin baca/tulis Core API dan **Signature Secret Key** dari **Midtrans Production → Settings → Access Keys → Payment**. Pengaturan ini juga dapat digunakan untuk memperbarui kunci.
+4. Di kasir pilih barang, **QRIS → Buat tagihan QRIS**. Setiap tagihan menggunakan koneksi merchant toko tersebut. Bukti pelunasan berasal dari pemeriksaan status Midtrans. [Access Keys Midtrans](https://docs.midtrans.com/docs/access-keys)
 
-   ```json
-   {
-     "<uuid-toko>": {
-       "environment": "production",
-       "serverKey": "<Server Key dari Midtrans>",
-       "signatureSecret": "<Signature Secret Key dari Midtrans>"
-     }
-   }
-   ```
+### Deployment backend oleh pengelola
 
-   Untuk merchant lama yang menggunakan Server Key sebagai secret notifikasi, hapus properti `signatureSecret`. Simpan secret hanya di backend. Gunakan akun sandbox dan proyek Supabase pengujian terpisah untuk simulasi.
-4. Deploy dari direktori yang sama dengan `supabase functions deploy qris-invoice --project-ref vlfnwihjduzbfugyemjx`. Fungsi memvalidasi sesi dan keanggotaan toko untuk kasir serta tanda tangan untuk notifikasi.
-5. Setiap charge menyertakan `X-Append-Notification` ke `https://vlfnwihjduzbfugyemjx.supabase.co/functions/v1/qris-invoice/notification`. Periksa pengiriman ke URL ini pada riwayat notifikasi Midtrans. Alamat notifikasi merchant untuk aplikasi lain tetap berlaku.
-6. Uji tagihan dengan dua transaksi bernominal sama. Bayar salah satunya dan cek bahwa hanya struk terkait menjadi lunas. Biarkan yang lain kedaluwarsa untuk memeriksa pengembalian stok. Tutup dan buka kembali kasir untuk memeriksa pemulihan status.
+1. Jalankan dari `releases/production`. Di Supabase CLI v3, cek rencana dengan `supabase db push --remote=vlfnwihjduzbfugyemjx --dry-run --skip-vault --workdir .` lalu terapkan dengan mengganti `--dry-run` menjadi `--yes`. Migrasi QRIS membuat ledger tagihan dan tabel privat yang mengaitkan setiap toko dengan kredensial terenkripsi di Supabase Vault.
+2. Deploy dengan `supabase functions deploy qris-invoice --remote=vlfnwihjduzbfugyemjx --workdir . --use-api --yes`. Fungsi memakai koneksi database bawaan Supabase. Hanya pemilik yang boleh menyimpan kunci toko. Kasir dapat membuat tagihan dengan akun anggota toko.
+3. Konfigurasi lama `QRIS_MERCHANTS_JSON` tetap diperlukan untuk tagihan lama yang memakai konfigurasi tersebut. Akun baru mengatur koneksinya sendiri di WarungPintar. Setiap tagihan baru terikat ke versi koneksi saat diterbitkan.
+4. Setiap charge menyertakan `X-Append-Notification` ke `https://vlfnwihjduzbfugyemjx.supabase.co/functions/v1/qris-invoice/notification`. Periksa pengiriman ke URL ini pada riwayat notifikasi Midtrans. Alamat notifikasi merchant untuk aplikasi lain tetap berlaku.
+5. Uji tagihan dengan dua transaksi bernominal sama. Bayar salah satunya dan cek bahwa hanya struk terkait menjadi lunas. Biarkan yang lain kedaluwarsa untuk memeriksa pengembalian stok. Tutup dan buka kembali kasir untuk memeriksa pemulihan status.
 
 Webhook mencatat status server meskipun kasir ditutup. Saat aplikasi daring dan data toko terbuka, aplikasi mencocokkan ledger dengan penjualan terenkripsi. Jika webhook terlambat, backend juga memeriksa status langsung ke Midtrans. Gangguan jaringan membiarkan tagihan tertunda.
 

@@ -278,14 +278,6 @@ export async function update(table, query, value) {
   return result;
 }
 
-export async function uploadStoreQris(storeId, file) {
-  await request(`/storage/v1/object/store-qris/${encodeURIComponent(storeId)}/qris-image`, {
-    method: 'POST',
-    headers: { 'Content-Type': file.type, 'x-upsert': 'true' },
-    body: file,
-  });
-}
-
 export async function downloadStoreQris(storeId) {
   try {
     const { result } = await request(
@@ -342,4 +334,15 @@ export async function qrisInvoice(action, storeId, saleId, amount, image = false
     throw new Error('Kode QR belum tersedia.');
   }
   return result;
+}
+
+export async function merchantConnection(storeId, credentials) {
+  const { result } = await request('/functions/v1/qris-invoice', {
+    method: 'POST',
+    body: JSON.stringify(credentials
+      ? { action: 'connect-merchant', storeId, serverKey: credentials.serverKey.trim(), signatureSecret: credentials.signatureSecret.trim() }
+      : { action: 'merchant-status', storeId }),
+  });
+  if (typeof result?.configured !== 'boolean' || (credentials && !result.configured)) throw new Error('Koneksi merchant belum tersimpan.');
+  return { configured: result.configured };
 }

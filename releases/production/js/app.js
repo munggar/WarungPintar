@@ -45,7 +45,6 @@ const S = {
   cfg: {}, role: 'owner', account: null, authMode: 'login', authFlow: null, authMessage: '', authEmail: '', authNeedsConfirmation: false,
   cart: [], q: '', metode: 'tunai', terima: '', custId: '', jt: '', checkoutInProgress: false,
   processingDebtIds: new Set(),
-  qrisPreview: '', qrisFile: null, qrisStorageError: '',
   receipt: null,
   recentSalesLimit: 20,
   rep: { preset: 'bulan', from: L.ymd(new Date()), to: L.ymd(new Date()) }, showLunas: false,
@@ -153,11 +152,10 @@ async function activateAccount(account, { syncRemote = false, rememberDevice = t
   S.authMode = 'login';
   S.authFlow = null;
   await load();
-  if (syncRemote && navigator.onLine) {
+  if (syncRemote && navigator.onLine && (S.cfg.qrisImage || S.sales.some(s => s.metode === 'qris' && !s.qrisProvider && s.statusPembayaran === 'menunggu_konfirmasi'))) {
     try {
       await syncQrisCache();
     } catch (error) {
-      S.qrisStorageError = error.message;
       console.error('QRIS storage sync failed', error);
     }
   }
@@ -358,7 +356,13 @@ function formModal({ title, fields = [], submit = 'Simpan', note = '', validate 
     </form>`);
     d.classList.add('form-dialog-open');
     let done = false;
-    const finish = (v) => { if (done) return; done = true; if (d.open) d.close(); resolve(v); };
+    const finish = (v) => {
+      if (done) return;
+      done = true;
+      form.querySelectorAll('input[type=password]').forEach(input => { input.value = ''; });
+      if (d.open) d.close();
+      resolve(v);
+    };
     const form = $('form', d);
     const fail = (msg, el) => { $('#dlg-err').textContent = msg; el && el.focus(); };
     form.querySelectorAll('[data-currency]').forEach((el) => bindRupiahInput(el));
@@ -399,7 +403,7 @@ const ROUTES = {
   kasbon: { title: 'Kasbon', render: vKasbon },
   laporan: { title: 'Laporan', render: vLaporan },
   zakat: { title: 'Zakat Usaha', render: vZakat },
-  pengaturan: { title: 'Pengaturan', render: vPengaturan },
+  pengaturan: { title: 'Pengaturan', render: vPengaturan, mount: showMerchantStatus },
   menu: { title: 'Menu', render: vMenu },
 };
 const ASISTEN_OK = ['kasir', 'produk', 'kasbon'];
@@ -790,32 +794,6 @@ function renderRecentSales() {
     ? `<ul class="rows">${sales.map((sale) => `<li data-sale-id="${esc(sale.id)}"><span>${esc(sale.id)}<small>${fmtDate(sale.waktu)} · ${esc(String(sale.metode || 'tidak diketahui').toUpperCase())} · ${esc(paymentStatus(sale))}</small></span><span class="right"><b>${rp(L.saleTotal(sale))}</b><button class="btn small" data-act="open-receipt" data-id="${esc(sale.id)}">Lihat struk</button></span></li>`).join('')}</ul>${allSales.length > sales.length ? '<button class="btn small" data-act="more-recent-sales">Muat transaksi berikutnya</button>' : ''}`
     : '<p class="muted">Belum ada transaksi yang tercatat.</p>'}</section>`;
 }
-async function previewQrisFile(file) {
-  if (!OWNER()) throw new Error('Hanya pemilik yang dapat mengatur QRIS toko.');
-  if (!file || file.size > 1024 * 1024) throw new Error('Pilih gambar PNG atau JPEG berukuran maksimal 1 MB.');
-  const bytes = new Uint8Array(await file.slice(0, 8).arrayBuffer());
-  const png = file.type === 'image/png'
-    && bytes.length === 8
-    && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47
-    && bytes[4] === 0x0d && bytes[5] === 0x0a && bytes[6] === 0x1a && bytes[7] === 0x0a;
-  const jpeg = file.type === 'image/jpeg' && bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
-  if (!png && !jpeg) throw new Error('File bukan gambar PNG atau JPEG yang valid.');
-  if (typeof createImageBitmap !== 'function') throw new Error('Browser ini tidak mendukung validasi gambar QRIS. Perbarui browser, lalu coba kembali.');
-  const image = await createImageBitmap(file);
-  const validDimensions = image.width > 0 && image.height > 0 && image.width <= 4096 && image.height <= 4096 && image.width * image.height <= 16_777_216;
-  image.close();
-  if (!validDimensions) throw new Error('Dimensi gambar terlalu besar atau tidak valid (maksimal 4096 × 4096 piksel).');
-  const dataUrl = await new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => typeof reader.result === 'string' ? resolve(reader.result) : reject(new Error('Gambar QRIS tidak dapat dibaca.'));
-    reader.onerror = () => reject(reader.error || new Error('Gambar QRIS tidak dapat dibaca.'));
-    reader.readAsDataURL(file);
-  });
-  S.qrisPreview = dataUrl;
-  S.qrisFile = file;
-  render();
-  toast('Pratinjau QRIS siap. Simpan gambar untuk menerapkannya di toko.');
-}
 async function syncQrisCache() {
   if (!S.account?.storeId || !navigator.onLine) return;
   const image = await supabase.downloadStoreQris(S.account.storeId);
@@ -833,7 +811,6 @@ async function syncQrisCache() {
     reader.readAsDataURL(image);
   });
   if (S.cfg.qrisImage !== dataUrl) await setCfg('qrisImage', dataUrl);
-  S.qrisStorageError = '';
 }
 
 /* ============ Produk ============ */
@@ -1406,6 +1383,19 @@ function vMenu() {
   return `<ul class="menu">${items.map(([k, t, s]) => `<li><a href="#/${k}"><b>${t}</b><small>${s}</small></a></li>`).join('')}</ul>
     ${OWNER() ? '<section class="card"><h2>Pengelolaan transaksi</h2><p class="muted small">Hapus seluruh riwayat penjualan, belanja barang, pengeluaran, penarikan pribadi, dan kasbon beserta pembayarannya. Produk, pelanggan, pengaturan toko, dan jumlah stok saat ini tetap dipertahankan.</p><button class="btn danger" data-act="clear-transactions">Hapus semua data transaksi</button></section>' : ''}`;
 }
+async function showMerchantStatus() {
+  const label = $('#merchant-status');
+  if (!label || !OWNER()) return;
+  try {
+    const { configured } = await supabase.merchantConnection(S.account.storeId);
+    if (!label.isConnected) return;
+    label.textContent = configured ? 'Akun merchant terhubung.' : 'Akun merchant belum terhubung.';
+    if (configured) $('[data-act="connect-merchant"]').textContent = 'Perbarui koneksi Midtrans';
+  } catch {
+    label.textContent = 'Status koneksi merchant belum dapat diperiksa.';
+  }
+}
+
 function vPengaturan() {
   return `  <section class="card"><h2>Akun toko</h2><p><b>${esc(S.account.email)}</b></p><p class="muted small">Peran: ${OWNER() ? 'Pemilik' : 'Asisten'} · Nama toko: ${esc(S.account.storeName)}</p>
     ${OWNER() ? `<label class="field"><span>Nama toko</span><input id="s-toko" value="${esc(S.cfg.toko || '')}"></label>
@@ -1413,12 +1403,12 @@ function vPengaturan() {
       <label class="field"><span>Perkiraan waktu pengiriman barang (hari)</span><input id="s-lead" type="number" min="1" max="14" value="${esc(S.cfg.leadDays || 2)}"><small>Digunakan untuk memperkirakan kebutuhan pengisian stok.</small></label>
       <button class="btn primary" data-act="saveprofile">Simpan profil</button>` : '<p class="muted">Pemilik mengelola profil toko, laporan dan akses anggota.</p>'}</section>
   <section class="card"><h2>Rekening transfer</h2><p class="muted small">Informasi rekening ini ditampilkan kepada kasir dan pelanggan saat metode transfer dipilih. Pembayaran tetap perlu diperiksa secara manual.</p>${transferAccountDetails()}</section>
-  ${OWNER() ? `<section class="card"><h2>QRIS dinamis</h2><p>Tagihan baru menggunakan QRIS Midtrans. Hubungi pengelola layanan untuk mengaktifkan akun merchant toko.</p></section><section class="card"><h2>QRIS untuk tagihan lama</h2><p class="muted small">Gambar statis ini hanya digunakan untuk menyelesaikan transaksi manual yang sudah dibuat.</p>
-    ${S.qrisStorageError ? `<p class="err">Penyimpanan QRIS belum tersedia: ${esc(S.qrisStorageError)}. Pastikan migrasi penyimpanan QRIS telah dijalankan dan koneksi Supabase tersedia.</p>` : ''}
-    <p class="qris-state">${S.cfg.qrisImage ? '<span class="chip ok">QRIS tersedia</span>' : '<span class="chip warn">Belum dikonfigurasi</span>'}</p>
-    ${S.cfg.qrisImage ? `<img class="qris-preview" src="${esc(S.cfg.qrisImage)}" alt="Pratinjau QRIS toko"><div class="row wrap"><label class="btn">Ganti gambar<input id="qris-file" type="file" accept="image/png,image/jpeg,.png,.jpg,.jpeg" hidden></label><button class="btn danger" data-act="delete-qris">Hapus QRIS</button></div>` : `<label class="btn">Pilih gambar QRIS<input id="qris-file" type="file" accept="image/png,image/jpeg,.png,.jpg,.jpeg" hidden></label>`}
-      ${S.qrisPreview ? `<div class="qris-upload-preview"><p class="muted small">Pratinjau gambar yang belum disimpan:</p><img class="qris-preview" src="${esc(S.qrisPreview)}" alt="Pratinjau QRIS baru"><div class="row wrap"><button class="btn primary" data-act="save-qris">Simpan QRIS</button><button class="btn ghost" data-act="cancel-qris-preview">Batal</button></div></div>` : ''}
-    <p class="muted small">Format PNG atau JPEG, maksimal 1 MB. Pastikan gambar yang diunggah adalah QRIS toko dan dapat dipindai.</p></section>
+  ${OWNER() ? `<section class="card"><h2>QRIS dinamis</h2>
+    <p>Pembayaran pelanggan masuk ke merchant Midtrans toko ini. Hubungkan sekali, lalu pilih QRIS di kasir untuk menagih sesuai total belanja.</p>
+    <p id="merchant-status" role="status">Memeriksa koneksi merchant…</p>
+    <div class="row wrap"><button class="btn primary" data-act="connect-merchant">Hubungkan Midtrans</button>
+    <a class="btn" href="https://dashboard.midtrans.com/" target="_blank" rel="noopener noreferrer">Buka dashboard Midtrans</a></div></section>
+    ${S.cfg.qrisImage ? '<section class="card"><h2>QRIS lama</h2><p>Gambar tersimpan untuk tagihan manual terdahulu.</p><button class="btn danger" data-act="delete-qris">Hapus gambar lama</button></section>' : ''}
     <section class="card"><h2>Undang asisten</h2><p class="muted small">Kirim undangan melalui email. Setelah asisten membuat kata sandi, bagikan kunci pemulihan melalui saluran aman yang terpisah agar asisten dapat membuka data toko terenkripsi.</p>
     <form id="invite-form" class="row wrap"><label class="field"><span>Email asisten</span><input name="email" type="email" required autocomplete="email"></label><button class="btn primary" type="submit">Kirim undangan</button></form><button class="btn" data-act="manage-assistants">Kelola asisten</button></section>
     <section class="card"><h2>Kunci pemulihan</h2><p class="muted small">Buat kunci pemulihan baru jika kunci sebelumnya hilang. Kunci lama tidak berlaku setelah diganti. Simpan kunci baru sebelum membagikannya kepada asisten.</p><button class="btn" data-act="rotate-recovery">Buat kunci pemulihan baru</button></section>` : ''}
@@ -1512,15 +1502,22 @@ const A = {
     downloadFile(file.name, file.type, file);
     toast('Berbagi file tidak didukung browser ini. File diunduh; buka WhatsApp dan lampirkan secara manual.');
   },
-  'save-qris': async () => {
-    if (!OWNER()) return toast('Hanya pemilik yang dapat mengatur QRIS toko.', 'err');
-    if (!S.qrisPreview || !S.qrisFile) return toast('Pilih dan pratinjau gambar QRIS terlebih dahulu.', 'err');
-    if (!navigator.onLine) return toast('Koneksi internet diperlukan untuk mengunggah QRIS ke penyimpanan toko.', 'err');
-    await supabase.uploadStoreQris(S.account.storeId, S.qrisFile);
-    await setCfg('qrisImage', S.qrisPreview);
-    S.qrisPreview = ''; S.qrisFile = null; S.qrisStorageError = '';
-    render();
-    toast('QRIS toko disimpan di penyimpanan privat dan salinan terenkripsi.');
+  'connect-merchant': async () => {
+    const account = S.account;
+    if (!navigator.onLine) throw new Error('Koneksi internet diperlukan untuk menghubungkan merchant.');
+    const credentials = await formModal({
+      title: 'Hubungkan Midtrans toko', submit: 'Hubungkan',
+      note: 'Gunakan akun merchant penerima dana. Aktifkan QRIS Core API di Midtrans Production, lalu buka Settings → Access Keys → Payment.',
+      fields: [
+        { name: 'serverKey', label: 'Server Key', type: 'password', required: true, hint: 'Gunakan kunci yang memiliki izin baca dan tulis Core API.' },
+        { name: 'signatureSecret', label: 'Signature Secret Key', type: 'password', required: true },
+      ],
+    });
+    if (!credentials || S.account !== account) return;
+    await supabase.merchantConnection(account.storeId, credentials);
+    if (S.account !== account) return;
+    await showMerchantStatus();
+    toast('Koneksi Midtrans tersimpan. Kasir dapat membuat tagihan QRIS.');
   },
   'transfer-account': async () => {
     if (!OWNER()) return toast('Hanya pemilik yang dapat mengatur rekening transfer toko.', 'err');
@@ -1560,7 +1557,6 @@ const A = {
     toast('Rekening transfer toko dihapus.');
     render();
   },
-  'cancel-qris-preview': () => { S.qrisPreview = ''; S.qrisFile = null; render(); },
   'delete-qris': async () => {
     if (!OWNER()) return toast('Hanya pemilik yang dapat menghapus QRIS toko.', 'err');
     if (!(await confirmModal('Hapus QRIS toko?', 'Hapus QRIS', 'Gambar untuk tagihan QRIS statis lama akan dihapus.'))) return;
@@ -1622,7 +1618,7 @@ const A = {
     } finally {
       S.account = null; S.authFlow = null; S.cart = []; S.qrisAttempt = null;
       for (const name of ['products', 'sales', 'purchases', 'expenses', 'customers', 'debts', 'payments', 'withdrawals']) S[name] = [];
-      S.cfg = {}; S.receipt = null; S.recoveryCode = null; S.qrisPreview = ''; S.qrisFile = null;
+      S.cfg = {}; S.receipt = null; S.recoveryCode = null;
       renderAuth('Anda sudah keluar. Data lokal tetap terenkripsi.');
     }
   },
@@ -1690,7 +1686,7 @@ const A = {
 const OWNER_ONLY_ACTIONS = new Set([
   'addprod', 'editprod', 'delprod', 'addpurchase', 'addexp', 'addwd', 'delmoney',
   'manualdebt', 'csv', 'xlsx', 'print', 'saveprofile',
-  'save-qris', 'delete-qris', 'transfer-account', 'delete-transfer-account', 'manage-assistants', 'remove-assistant',
+  'connect-merchant', 'delete-qris', 'transfer-account', 'delete-transfer-account', 'manage-assistants', 'remove-assistant',
   'rotate-recovery', 'backup', 'reset', 'clear-transactions',
 ]);
 
@@ -1774,12 +1770,7 @@ document.addEventListener('change', (e) => {
       toast(message, 'err');
     }).finally(() => { t.value = ''; });
   }
-  else if ((t.id === 'qris-file' || t.id === 'qris-file-cart') && t.files[0]) {
-    const file = t.files[0];
-    withLoading(() => previewQrisFile(file), 'Sedang memuat pratinjau QRIS...')
-      .catch((error) => { console.error('QRIS upload preview failed', error); toast(error.message, 'err'); })
-      .finally(() => { t.value = ''; });
-  }
+
 });
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && e.target.id === 'q') {

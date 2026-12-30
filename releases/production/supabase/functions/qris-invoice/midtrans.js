@@ -2,6 +2,18 @@ function apiBase(invoice) {
   return invoice.environment === 'production' ? 'https://api.midtrans.com' : 'https://api.sandbox.midtrans.com';
 }
 
+// Verify Core API read access without creating a charge during setup.
+export async function checkMerchantAccess(environment, serverKey) {
+  const response = await fetch(apiBase({ environment }) + '/v2/wp-setup-' + crypto.randomUUID() + '/status', {
+    headers: { Authorization: 'Basic ' + btoa(serverKey + ':'), Accept: 'application/json' },
+    redirect: 'error', signal: AbortSignal.timeout(8000),
+  });
+  const data = await response.json();
+  if ([401, 403].includes(response.status) || ['401', '403'].includes(String(data.status_code))) return false;
+  if (String(data.status_code) === '404' && (response.ok || response.status === 404)) return true;
+  throw new Error('Midtrans belum dapat memeriksa koneksi.');
+}
+
 export function providerUpdate(invoice, data) {
   if (data.order_id !== invoice.order_id || data.currency !== 'IDR' ||
       data.payment_type !== 'qris' || !/^\d+(?:\.0+)?$/.test(String(data.gross_amount)) ||

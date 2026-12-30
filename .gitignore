@@ -6,6 +6,7 @@
 js/config.local.js
 supabase/.env.local
 supabase/.temp/
+releases/production/supabase/.temp/
 
 # Dependencies, build outputs, and test artifacts
 node_modules/

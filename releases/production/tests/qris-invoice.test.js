@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import 'fake-indexeddb/auto';
 import * as db from '../js/db.js';
 import { createVaultKey } from '../js/crypto.js';
-import { invoiceImage, providerUpdate, readProvider, validNotification } from '../supabase/functions/qris-invoice/midtrans.js';
+import { checkMerchantAccess, invoiceImage, providerUpdate, readProvider, validNotification } from '../supabase/functions/qris-invoice/midtrans.js';
 
 const invoice = { order_id: 'order-123', amount: 97777, environment: 'sandbox' };
 const pending = {
@@ -71,4 +71,19 @@ test('dynamic invoices only update the matching sale and return inventory once o
     assert.equal((await db.all('products'))[0].stok, state === 'paid' ? 2 : 3);
     assert.equal((await db.all('sales')).find(s => s.id === sale.id).statusPembayaran, status);
   }
+});
+
+test('merchant setup checks read access without charging and rejects invalid credentials or outages', async t => {
+  let status = 404;
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    assert.match(url, /^https:\/\/api\.midtrans\.com\/v2\/wp-setup-[a-f0-9-]+\/status$/);
+    assert.equal(options.body, undefined);
+    assert.equal(options.headers.Authorization, 'Basic ' + btoa('fixture-key:'));
+    return Response.json({ status_code: String(status) }, { status });
+  });
+  assert.equal(await checkMerchantAccess('production', 'fixture-key'), true);
+  status = 401;
+  assert.equal(await checkMerchantAccess('production', 'fixture-key'), false);
+  status = 503;
+  await assert.rejects(checkMerchantAccess('production', 'fixture-key'));
 });
