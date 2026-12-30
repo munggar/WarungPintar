@@ -71,6 +71,67 @@ const S = {
 };
 const OWNER = () => S.role === 'owner';
 
+/* Credential autofill is allowed only on the explicit sign-in form. */
+const CREDENTIAL_AUTOFILL_FORM = 'form[data-credential-autofill="login"]';
+const AUTOFILL_CONTROL_SELECTOR = 'input:not([type="hidden"]), textarea, select';
+
+function isPermittedLoginCredential(field) {
+  const form = field.closest(CREDENTIAL_AUTOFILL_FORM);
+  if (!form) return false;
+  if (field.name === 'email') return field.type === 'email' && field.getAttribute('autocomplete') === 'username';
+  if (field.name === 'password') return field.type === 'password' && field.getAttribute('autocomplete') === 'current-password';
+  return false;
+}
+
+function applyCredentialAutofillPolicy(root = document) {
+  const forms = [];
+  if (root.nodeType === 1 && root.matches?.('form')) forms.push(root);
+  root.querySelectorAll?.('form').forEach((form) => forms.push(form));
+  for (const form of forms) {
+    form.setAttribute('autocomplete', form.matches(CREDENTIAL_AUTOFILL_FORM) ? 'on' : 'off');
+  }
+
+  const fields = [];
+  if (root.nodeType === 1 && root.matches?.(AUTOFILL_CONTROL_SELECTOR)) fields.push(root);
+  root.querySelectorAll?.(AUTOFILL_CONTROL_SELECTOR).forEach((field) => fields.push(field));
+
+  for (const field of fields) {
+    if (isPermittedLoginCredential(field)) continue;
+
+    const type = String(field.type || '').toLowerCase();
+    field.setAttribute('autocomplete', type === 'password' ? 'new-password' : 'off');
+    field.setAttribute('data-lpignore', 'true');
+    field.setAttribute('data-1p-ignore', 'true');
+    field.setAttribute('data-bwignore', 'true');
+
+    const credentialLike = type === 'email' || type === 'password'
+      || /(?:^|[_-])(?:email|username|user)(?:$|[_-])/i.test(field.name || '');
+    if (credentialLike && !field.readOnly && !field.dataset.credentialAutofillGuard) {
+      field.readOnly = true;
+      field.dataset.credentialAutofillGuard = 'locked';
+    }
+  }
+}
+
+document.addEventListener('focusin', (event) => {
+  const field = event.target;
+  if (field instanceof HTMLInputElement && field.dataset.credentialAutofillGuard === 'locked') {
+    field.readOnly = false;
+    field.dataset.credentialAutofillGuard = 'unlocked';
+  }
+});
+
+applyCredentialAutofillPolicy();
+const credentialAutofillObserver = new MutationObserver((records) => {
+  for (const record of records) {
+    for (const added of record.addedNodes) {
+      if (added.nodeType === 1) applyCredentialAutofillPolicy(added);
+    }
+  }
+});
+credentialAutofillObserver.observe(document.documentElement, { childList: true, subtree: true });
+
+
 const ACCOUNT_STATUS_LABELS = {
   online: 'Daring',
   syncing: 'Menyinkronkan',
@@ -810,15 +871,16 @@ function renderAuth(message = S.authMessage) {
   const assistant = S.authMode === 'assistant';
   const registering = S.authMode === 'register' || assistant;
   const formTitle = assistant ? 'Bergabung sebagai asisten' : registering ? 'Buat akun pemilik' : 'Masuk ke toko';
+  const allowCredentialAutofill = S.authMode === 'login' && !S.authFlow;
   const recovery = `<label class="field"><span>Kunci pemulihan (opsional)</span><input name="recovery" autocomplete="off" placeholder="Diperlukan setelah kata sandi diubah atau saat asisten membuka data"><small>Pemilik membagikan kunci pemulihan kepada asisten melalui saluran terpisah yang aman.</small></label>`;
   $('#view').innerHTML = `<section class="card auth-card">
     <h2>${formTitle}</h2>
     <p class="muted">${esc(message || 'Data bisnis dienkripsi sebelum disinkronkan ke server.')}</p>
-    <form id="auth-form">
-      <label class="field"><span>Email</span><input name="email" type="email" value="${esc(S.authEmail)}" required autocomplete="email"></label>
-      ${S.authMode === 'register' ? '<label class="field"><span>Nama toko</span><input name="storeName" required maxlength="120" autocomplete="organization"></label>' : ''}
+    <form id="auth-form" autocomplete="${allowCredentialAutofill ? 'on' : 'off'}" data-credential-autofill="${allowCredentialAutofill ? 'login' : 'off'}">
+      <label class="field"><span>Email</span><input name="email" type="email" value="${esc(S.authEmail)}" required autocomplete="${allowCredentialAutofill ? 'username' : 'off'}"></label>
+      ${S.authMode === 'register' ? '<label class="field"><span>Nama toko</span><input name="storeName" required maxlength="120" autocomplete="off"></label>' : ''}
       ${assistant ? `<label class="field"><span>Kode undangan asisten</span><input name="inviteCode" required minlength="16" maxlength="128" pattern="[A-Za-z0-9_-]{16,128}" autocomplete="off" spellcheck="false"><small>Masukkan kode yang diberikan pemilik toko. Kode hanya dapat dipakai sekali.</small></label>` : S.authMode === 'register' ? `<label class="field"><span>Undangan Asisten (opsional)</span><select name="assistantInviteTiming" id="assistant-invite-timing"><option value="later" selected>Nanti saja</option><option value="now">Isi kode undangan sekarang</option></select></label><div id="assistant-invite-code-field" hidden><label class="field"><span>Kode undangan untuk Asisten</span><input name="assistantInviteCode" type="text" minlength="16" maxlength="128" pattern="[A-Za-z0-9_-]{16,128}" placeholder="WARUNG-TEAM-2026-RAHASIA" autocomplete="off" spellcheck="false" disabled><small>Masukkan kode yang akan Anda bagikan kepada Asisten. Minimal 16 karakter, hanya huruf, angka, tanda hubung, atau garis bawah. Kode berlaku tujuh hari dan hanya dapat dipakai sekali.</small></label></div>` : ''}
-      <label class="field"><span>Kata sandi</span><input name="password" type="password" required minlength="${registering ? '8' : '6'}" autocomplete="${registering ? 'new-password' : 'current-password'}"><small>${registering ? 'Gunakan kata sandi minimal 8 karakter.' : 'Masukkan kata sandi akun Anda.'}</small></label>
+      <label class="field"><span>Kata sandi</span><input name="password" type="password" required minlength="${registering ? '8' : '6'}" autocomplete="${allowCredentialAutofill ? 'current-password' : 'new-password'}"><small>${registering ? 'Gunakan kata sandi minimal 8 karakter.' : 'Masukkan kata sandi akun Anda.'}</small></label>
       ${registering ? '<label class="field"><span>Ulangi kata sandi</span><input name="confirmPassword" type="password" required minlength="8" autocomplete="new-password"></label>' : ''}
       ${recovery}
       <button class="btn primary big" type="submit">${assistant ? 'Buat akun asisten' : S.authMode === 'register' ? 'Daftar' : 'Masuk'}</button>
@@ -1135,9 +1197,9 @@ function fieldHtml(f) {
   if (f.type === 'checkbox') return `<label class="check"><input type="checkbox" ${common}${f.value ? ' checked' : ''}> ${esc(f.label)}</label>`;
   let ctl;
   if (f.type === 'select') {
-    ctl = `<select ${common}>${f.options.map((o) => { const [v, l] = Array.isArray(o) ? o : [o, o]; return `<option value="${esc(v)}"${String(v) === String(f.value) ? ' selected' : ''}>${esc(l)}</option>`; }).join('')}</select>`;
+    ctl = `<select ${common} autocomplete="off">${f.options.map((o) => { const [v, l] = Array.isArray(o) ? o : [o, o]; return `<option value="${esc(v)}"${String(v) === String(f.value) ? ' selected' : ''}>${esc(l)}</option>`; }).join('')}</select>`;
   } else if (f.type === 'textarea') {
-    ctl = `<textarea ${common} rows="2">${esc(f.value ?? '')}</textarea>`;
+    ctl = `<textarea ${common} rows="2" autocomplete="off">${esc(f.value ?? '')}</textarea>`;
   } else {
     const num = f.type === 'number';
     const currency = f.type === 'currency';
@@ -1150,7 +1212,7 @@ function fieldHtml(f) {
 // Menampilkan formulir modal. Mengembalikan objek nilai, atau null jika dibatalkan.
 function formModal({ title, fields = [], submit = 'Simpan', note = '', validate }) {
   return new Promise((resolve) => {
-    const d = openDialog(`<form class="dlg-body form-dialog" novalidate>
+    const d = openDialog(`<form class="dlg-body form-dialog" autocomplete="off" novalidate>
       <header class="form-dialog-heading"><h2>${esc(title)}</h2>${note ? `<p class="muted">${esc(note)}</p>` : ''}</header>
       <div class="form-dialog-fields">${fields.map(fieldHtml).join('')}</div>
       <p class="err" id="dlg-err" role="alert"></p>
@@ -1676,7 +1738,7 @@ function vBelanja() {
 }
 async function addPurchase() {
   return new Promise((resolve) => {
-    const d = openDialog(`<form class="dlg-body form-dialog" novalidate>
+    const d = openDialog(`<form class="dlg-body form-dialog" autocomplete="off" novalidate>
       <header class="form-dialog-heading"><h2>Catat belanja barang</h2><p class="muted">Total pembelian tersimpan sebagai belanja stok, bukan pengeluaran operasional, agar harga pokok tidak dihitung dua kali pada laba.</p></header>
       <div class="form-dialog-fields">
         <label class="field purchase-product-field"><span>Nama barang</span><input id="purchase-product-query" type="text" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="purchase-suggestions" autocomplete="off" required><div id="purchase-suggestions" class="purchase-suggestions" role="listbox" hidden></div><small id="purchase-product-hint">Ketik untuk mencari barang atau menambahkan barang baru.</small></label>
@@ -2292,7 +2354,7 @@ function vPengaturan() {
       ${S.qrisPreview ? `<div class="qris-upload-preview"><p class="muted small">Pratinjau gambar yang belum disimpan:</p><img class="qris-preview" src="${esc(S.qrisPreview)}" alt="Pratinjau QRIS baru"><div class="row wrap"><button class="btn primary" data-act="save-qris">Simpan QRIS</button><button class="btn ghost" data-act="cancel-qris-preview">Batal</button></div></div>` : ''}
     <p class="muted small">Format PNG atau JPEG, maksimal 1 MB. Pastikan gambar yang diunggah adalah QRIS toko dan dapat dipindai.</p></section>
     <section class="card"><h2>Undang asisten</h2><p class="muted small">Buat kode undangan yang hanya dapat digunakan sekali dan berlaku tujuh hari. Berikan kode secara langsung melalui saluran aman; setelah asisten membuat akun, bagikan Kunci Pemulihan Data secara terpisah.</p>
-    <form id="invite-form" class="row wrap"><button class="btn primary" type="submit">Buat kode undangan</button></form><button class="btn" data-act="manage-assistants">Kelola asisten</button></section>
+    <form id="invite-form" class="row wrap" autocomplete="off"><button class="btn primary" type="submit">Buat kode undangan</button></form><button class="btn" data-act="manage-assistants">Kelola asisten</button></section>
     <section class="card"><h2>Kunci pemulihan</h2><p class="muted small">Buat kunci pemulihan baru jika kunci sebelumnya hilang. Kunci lama tidak berlaku setelah diganti. Simpan kunci baru sebelum membagikannya kepada asisten.</p><button class="btn" data-act="rotate-recovery">Buat kunci pemulihan baru</button></section>` : ''}
   <section class="card"><h2>Sinkronisasi</h2><p class="muted small">Perubahan dienkripsi sebelum dikirim. Saat offline, data tetap tersimpan dalam keadaan terenkripsi di perangkat dan akan disinkronkan saat koneksi tersedia.</p><button class="btn" data-act="sync">Sinkronkan sekarang</button></section>
   ${OWNER() ? `<section class="card"><h2>Cadangan terenkripsi</h2><p class="muted small">Berkas cadangan tidak memuat data dalam bentuk terbuka. Gunakan kata sandi akun untuk mengenkripsi dan memulihkan cadangan.</p>

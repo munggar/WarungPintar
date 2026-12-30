@@ -34,13 +34,13 @@ function secretField(label) {
   const wrapper=element('label',label);
   wrapper.className='field';
   const input=element('input');
-  input.type='password'; input.autocomplete='off'; wrapper.append(input);
+  input.type='password'; input.autocomplete='new-password'; wrapper.append(input);
   return {wrapper,input};
 }
 function pagedList(parent,load,renderRow,placeholder,onNavigate=()=>{}) {
   let current=1, sequence=0, timer;
   const search=element('input');
-  search.type='search';search.maxLength=160;
+  search.type='search';search.autocomplete='off';search.maxLength=160;
   if(placeholder){search.placeholder=placeholder;search.setAttribute('aria-label',placeholder);parent.append(search);}
   const list=element('div');
   const controls=element('div');controls.className='row wrap';
@@ -245,12 +245,12 @@ async function openStore(store,editor,self,productsOnly) {
           :table==='settings'?({pemilik:{value:'Nama pemilik'},leadDays:{value:'Waktu pengiriman (hari)'}}[record.key]||{})
           :['expenses','withdrawals'].includes(table)?{jumlah:'Nominal (Rp)',catatan:'Catatan'}:{catatan:'Catatan'};
         if(!Object.keys(fields).length) return details;
-        const form=element('form'); form.className='admin-edit';
+        const form=element('form'); form.className='admin-edit'; form.autocomplete='off';
         const edit=button('Ubah',()=>{form.hidden=false; edit.hidden=true; form.querySelector('input').focus();});
         const close=()=>{form.hidden=true; edit.hidden=false;};
         for(const [field,label] of Object.entries(fields)){
           const wrapper=element('label',label); wrapper.className='field';
-          const input=element('input'); input.name=field;
+          const input=element('input'); input.name=field; input.autocomplete='off';
           const numeric=['stok','stokMinimum','jumlah'].includes(field)||record.key==='leadDays';
           input.type=numeric?'number':'text'; input.required=!['catatan','barcode'].includes(field);
           if(numeric){input.min=(field==='jumlah'||record.key==='leadDays')?'1':'0';input.step='1';input.max=record.key==='leadDays'?'14':String(Number.MAX_SAFE_INTEGER);}
