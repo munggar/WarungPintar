@@ -154,26 +154,49 @@ async function openStore(store,editor,self) {
       for(const record of data[table]||[]){
         const details=element('details'); details.append(element('summary',String(record.waktu ? new Date(record.waktu).toLocaleString('id-ID') : record.nama || record.key || record.id)),recordView(record));
         group.append(details);
-        if(['products','customers','settings'].includes(table)) continue;
-        details.append(button(['expenses','withdrawals'].includes(table)?'Ubah nominal dan catatan':'Ubah catatan',async()=>{
-          const note=prompt('Catatan transaksi',record.catatan||'');
-          if(note===null)return;
+        const fields=table==='products'?{nama:'Nama produk',hargaBeli:'Harga beli',hargaJual:'Harga jual',stokMinimum:'Stok minimum'}
+          :table==='customers'?{nama:'Nama pelanggan'}
+          :table==='settings'?({pemilik:{value:'Nama pemilik'},leadDays:{value:'Waktu pengiriman (hari)'}}[record.key]||{})
+          :['expenses','withdrawals'].includes(table)?{jumlah:'Nominal (Rp)',catatan:'Catatan'}:{catatan:'Catatan'};
+        if(!Object.keys(fields).length) continue;
+        const form=element('form'); form.className='admin-edit';
+        const edit=button('Ubah',()=>{form.hidden=false; edit.hidden=true; form.querySelector('input').focus();});
+        const close=()=>{form.hidden=true; edit.hidden=false;};
+        for(const [field,label] of Object.entries(fields)){
+          const wrapper=element('label',label); wrapper.className='field';
+          const input=element('input'); input.name=field;
+          const numeric=['hargaBeli','hargaJual','stokMinimum','jumlah'].includes(field)||record.key==='leadDays';
+          input.type=numeric?'number':'text'; input.required=field!=='catatan';
+          if(numeric){input.min=(field==='jumlah'||record.key==='leadDays')?'1':'0';input.step='1';input.max=record.key==='leadDays'?'14':String(Number.MAX_SAFE_INTEGER);}
+          input.defaultValue=record[field]??''; wrapper.append(input);form.append(wrapper);
+        }
+        const save=element('button','Simpan perubahan');save.className='btn primary';
+        const cancel=button('Batal',()=>{form.reset();close();}); cancel.type='button';
+        const message=element('p');message.setAttribute('role','status');
+        form.append(save,cancel,message);
+        form.onsubmit=async event=>{
+          event.preventDefault();if(save.disabled)return;
           const revision=Number(row.revision);
           const next=structuredClone(data);
-          next[table].find(r=>r.id===record.id).catatan=note;
-          const revised=next[table].find(r=>r.id===record.id);
-          if(['expenses','withdrawals'].includes(table)){
-            const input=prompt('Nominal rupiah',String(record.jumlah));
-            if(input===null)return;
-            const amount=Number(input);
-            if(!Number.isSafeInteger(amount)||amount<=0)throw Error('Nominal harus berupa rupiah bulat positif.');
-            revised.jumlah=amount;
+          const revised=next[table].find(r=>table==='settings'?r.key===record.key:r.id===record.id);
+          for(const field of Object.keys(fields)){
+            const input=form.elements.namedItem(field);
+            revised[field]=input.type==='number'?input.valueAsNumber:input.value.trim();
+            if(input.required && revised[field]===''){message.textContent='Lengkapi kolom yang wajib diisi.';return;}
           }
-          const encrypted=await encryptJson(key,next);
-          const result=await adminRequest({action:'save',id:store.id,revision,...encrypted});
-          row.revision=result.revision;Object.assign(record,revised);
-          details.querySelector('dl').replaceWith(recordView(record));
-        }));
+          if(table==='products' && revised.hargaJual<revised.hargaBeli){message.textContent='Harga jual lebih rendah dari harga beli.';return;}
+          save.disabled=true;cancel.disabled=true;
+          try{
+            const encrypted=await encryptJson(key,next);
+            const result=await adminRequest({action:'save',id:store.id,revision,...encrypted});
+            row.revision=result.revision;Object.assign(record,revised);
+            for(const field of Object.keys(fields))form.elements.namedItem(field).defaultValue=record[field];
+            details.querySelector('dl').replaceWith(recordView(record));
+            if(record.nama)details.querySelector('summary').textContent=record.nama;
+            message.textContent='';close();
+          }catch(error){message.textContent=error.message;}finally{save.disabled=false;cancel.disabled=false;}
+        };
+        close();details.append(edit,form);
       }
     }
   };
