@@ -44,4 +44,12 @@ test('production output is built atomically, verified and reused only when ident
   const html = await readFile(path.join(output, 'index.html'), 'utf8');
   assert.match(html, /name="wp-environment" content="production"/);
   assert.match(html, new RegExp('name="wp-build-id" content="' + first.buildId + '"'));
+  assert.match(html, /rel="preload"[^>]+as="image"/);
+  assert.match(html, /rel="modulepreload"[^>]+js\/app\.js/);
+  assert.match(html, /id="app-loading"/);
+  assert.match(await readFile(path.join(output, 'css', 'style.css'), 'utf8'), /@keyframes boot-spin/);
+  assert.match(html, /rel="preload"[^>]+as="image"/);
+  assert.match(html, /rel="modulepreload"[^>]+js\/app\.js/);
+  assert.match(html, /id="app-loading"/);
+  assert.match(await readFile(path.join(output, 'css', 'style.css'), 'utf8'), /@keyframes boot-spin/);
 });

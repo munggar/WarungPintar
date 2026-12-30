@@ -16,8 +16,28 @@ const fmtDate = (d) => new Date(d).toLocaleDateString('id-ID', { day: 'numeric',
 const fmtTime = (d) => new Date(d).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
 const pct = (x) => (x * 100).toFixed(1).replace('.', ',') + '%';
 
-function withLoading(task, _message = 'Memproses permintaan...', { showLoader = true } = {}) {
-  return Promise.resolve().then(task);
+const loadingOperations = [];
+function updateLoadingIndicator() {
+  const indicator = $('#app-loading');
+  if (!indicator) return;
+  const activeOperation = loadingOperations[loadingOperations.length - 1];
+  indicator.hidden = !activeOperation;
+  if (activeOperation) $('#app-loading-message').textContent = activeOperation.message;
+}
+function withLoading(task, message = 'Memproses permintaan...', { showLoader = true } = {}) {
+  const operation = showLoader ? { message: String(message) } : null;
+  if (operation) {
+    loadingOperations.push(operation);
+    updateLoadingIndicator();
+  }
+  return Promise.resolve()
+    .then(task)
+    .finally(() => {
+      if (!operation) return;
+      const index = loadingOperations.indexOf(operation);
+      if (index !== -1) loadingOperations.splice(index, 1);
+      updateLoadingIndicator();
+    });
 }
 
 const S = {

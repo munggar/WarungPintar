@@ -52,7 +52,11 @@ Deno.serve(async (request) => {
     const { error: sendError } = await admin.auth.admin.inviteUserByEmail(email, { redirectTo });
     if (sendError) {
       await admin.from('store_invites').delete().eq('id', invite.id);
-      throw sendError;
+      console.error('Email undangan asisten gagal dikirim:', sendError);
+      const message = /rate limit|over_email_send_rate_limit/i.test(`${sendError.code || ''} ${sendError.message || ''}`)
+        ? 'Batas pengiriman email tercapai. Tunggu beberapa saat sebelum mencoba lagi.'
+        : 'Email undangan gagal dikirim. Periksa konfigurasi SMTP produksi di Supabase pada Authentication > SMTP Settings, lalu coba lagi.';
+      return Response.json({ error: message }, { status: 502, headers });
     }
     return Response.json({ invited: true }, { headers });
   } catch (error) {

@@ -7,6 +7,42 @@ let session = null;
 let refreshing = null;
 let sessionEpoch = 0;
 
+export function translateAuthError(result, status) {
+  const code = [result?.code, result?.error_code].filter(Boolean).join(' ').toLowerCase();
+  const detail = [result?.msg, result?.message, result?.error_description, result?.error]
+    .filter(Boolean)
+    .join(' ')
+    .toLowerCase();
+  const authError = `${code} ${detail}`;
+
+  if (/email.{0,30}rate limit|rate limit.{0,30}email|over_email_send_rate_limit/.test(authError)) {
+    return 'Batas pengiriman email tercapai. Tunggu beberapa saat sebelum mencoba lagi.';
+  }
+  if (/error sending confirmation email|failed to send.{0,30}email|email.{0,30}could not be sent|smtp/.test(authError)) {
+    return 'Email konfirmasi gagal dikirim. Periksa konfigurasi SMTP produksi di Supabase pada Authentication > SMTP Settings, lalu coba lagi.';
+  }
+  if (/email_exists|user_already_exists|user already registered|email already registered/.test(authError)) {
+    return 'Email ini sudah terdaftar. Silakan masuk atau gunakan fitur lupa kata sandi.';
+  }
+  if (/invalid login credentials|invalid_credentials/.test(authError)) {
+    return 'Email atau kata sandi tidak sesuai.';
+  }
+  if (/email_not_confirmed|email not confirmed/.test(authError)) {
+    return 'Email belum dikonfirmasi. Periksa kotak masuk email Anda.';
+  }
+  if (/signup_disabled|signups not allowed/.test(authError)) {
+    return 'Pendaftaran akun sedang dinonaktifkan. Hubungi pengelola aplikasi.';
+  }
+  if (/weak_password|password should be at least|password is too short/.test(authError)) {
+    return 'Kata sandi terlalu lemah. Gunakan kata sandi yang lebih kuat.';
+  }
+  if (/email_address_invalid|invalid email|email address is invalid/.test(authError)) {
+    return 'Alamat email tidak valid.';
+  }
+  if (status === 401) return 'Sesi tidak valid atau telah berakhir. Silakan masuk kembali.';
+  return `Permintaan autentikasi gagal (${status}). Periksa informasi akun dan coba lagi.`;
+}
+
 function savedSession() {
   try {
     session = JSON.parse(localStorage.getItem(SESSION_KEY) || 'null');
@@ -40,6 +76,12 @@ async function request(path, options = {}, retry = true) {
   try {
     response = await fetch(`${BASE_URL}${path}`, { ...fetchOptions, headers, signal: options.signal || AbortSignal.timeout(20000), cache: 'no-store', credentials: 'omit' });
   } catch (error) {
+    if (error?.name === 'TimeoutError') {
+      throw new Error('Server tidak merespons tepat waktu. Periksa koneksi internet lalu coba lagi.');
+    }
+    if (error?.name === 'AbortError') {
+      throw new Error('Permintaan ke server dibatalkan. Silakan coba lagi.');
+    }
     const isNetworkFailure = error instanceof TypeError
       || /failed to fetch|networkerror|load failed/i.test(error?.message || '');
     if (isNetworkFailure) throw new Error('Tidak dapat terhubung ke server. Periksa koneksi internet lalu coba lagi.');
@@ -56,15 +98,17 @@ async function request(path, options = {}, retry = true) {
     try { result = body ? JSON.parse(body) : null; } catch { result = body; }
   }
   if (!response.ok) {
-    const authError = [result?.code, result?.error_code, result?.msg, result?.message, result?.error_description, result?.error]
-      .filter(Boolean)
-      .join(' ')
-      .toLowerCase();
-    const message = /email.{0,30}rate limit|rate limit.{0,30}email|over_email_send_rate_limit/.test(authError)
-      ? 'Batas permintaan email tercapai. Tunggu sebelum mencoba lagi.'
+    const message = path.startsWith('/auth/v1/')
+      ? translateAuthError(result, response.status)
       : result?.code === 'PGRST205'
       ? 'Skema WarungPintar belum tersedia di Supabase. Periksa bagian deployment database di PRODUCTION.md.'
-      : result?.msg || result?.message || result?.error_description || result?.error || `Supabase menolak permintaan (${response.status}).`;
+      : path.split('/')[1] === 'functions'
+        ? result?.error || `Permintaan ke layanan Supabase gagal (${response.status}).`
+        : path.startsWith('/storage/v1/object/authenticated/')
+          && response.status === 404
+          && /object not found|not found/i.test(result?.message || '')
+          ? 'Objek penyimpanan tidak ditemukan.'
+        : `Supabase menolak permintaan (${response.status}).`;
     const failure = new Error(message);
     failure.status = response.status;
     throw failure;
@@ -229,7 +273,7 @@ export async function downloadStoreQris(storeId) {
     );
     return result;
   } catch (error) {
-    if (error.status === 404 && /object not found|not found/i.test(error.message)) return null;
+    if (error.status === 404 && /objek penyimpanan tidak ditemukan/i.test(error.message)) return null;
     throw error;
   }
 }
