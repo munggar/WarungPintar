@@ -16,7 +16,7 @@ let sql = createSqlClient();
 let connectionCheck: Promise<void> | null = null;
 
 function withTimeout<T>(operation: Promise<T>, milliseconds: number, message: string): Promise<T> {
-  let timer: number | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
   return Promise.race([
     operation,
     new Promise<T>((_, reject) => {
