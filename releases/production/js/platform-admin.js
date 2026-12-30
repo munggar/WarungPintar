@@ -36,6 +36,40 @@ function secretField(label) {
   input.type='password'; input.autocomplete='off'; wrapper.append(input);
   return {wrapper,input};
 }
+function pagedList(parent,load,renderRow,placeholder,onNavigate=()=>{}) {
+  let current=1, sequence=0, timer;
+  const search=element('input');
+  search.type='search';search.maxLength=160;
+  if(placeholder){search.placeholder=placeholder;search.setAttribute('aria-label',placeholder);parent.append(search);}
+  const list=element('div');
+  const controls=element('div');controls.className='row wrap';
+  const previous=element('button','Sebelumnya'),next=element('button','Berikutnya');
+  previous.className=next.className='btn small';
+  const status=element('span');status.setAttribute('role','status');
+  controls.append(previous,status,next);parent.append(list,controls);
+  async function refresh(page=current){
+    clearTimeout(timer);
+    const request=++sequence;
+    previous.disabled=next.disabled=true;
+    status.textContent='Memuat…';
+    list.replaceChildren();
+    try{
+      const result=await load(page,search.value.trim());
+      if(request!==sequence)return;
+      current=result.page;
+      const pages=Math.max(1,Math.ceil(result.total/20));
+      list.replaceChildren(...result.rows.map(renderRow));
+      status.textContent=result.total?'Halaman '+current+' dari '+pages+' · '+result.total+' data':'Tidak ada data.';
+      previous.disabled=current<=1;next.disabled=current>=pages;
+    }catch(error){
+      if(request===sequence){status.textContent=error.message||'Gagal memuat halaman.';list.replaceChildren(button('Coba lagi',()=>refresh(page)));}
+    }
+  }
+  previous.onclick=()=>{onNavigate();void refresh(current-1);};
+  next.onclick=()=>{onNavigate();void refresh(current+1);};
+  search.oninput=()=>{onNavigate();++sequence;clearTimeout(timer);previous.disabled=next.disabled=true;list.replaceChildren();status.textContent='Mencari…';timer=setTimeout(()=>refresh(1),200);};
+  return refresh;
+}
 let adminNavigation;
 export async function showAdmin() {
   const view=document.querySelector('#view');
@@ -45,7 +79,7 @@ export async function showAdmin() {
   document.querySelector('#role').replaceChildren(button('Keluar',async()=>{try { await logout(); } finally { location.replace(location.pathname); }}));
   view.textContent='Memuat akun…';
   let accounts;
-  try { accounts=await adminRequest({action:'list'}); }
+  try { accounts=await adminRequest({action:'summary'}); }
   catch(error) {
     view.replaceChildren(element('p',error.message),button('Coba lagi',showAdmin));
     return;
@@ -83,9 +117,11 @@ export async function showAdmin() {
   const accountsPage=addPage('akun','Akun');
   const invitesPage=addPage('undangan','Undangan');
   home.append(element('h2','Ringkasan administrasi'));
-  for(const [id,label,count] of [['toko','Toko',stores.length],['akun','Akun',users.length],['undangan','Undangan aktif',invites.length]]){
+  for(const [id,label,count] of [['toko','Toko',stores],['akun','Akun',users],['undangan','Undangan aktif',invites]]){
     const link=element('a',label+' · '+count);link.href='#/admin/'+id;link.className='btn';home.append(link);
   }
+  const loaders=new Map();
+  const loaded=new Set();
   const draw=()=>{
     const active=pages.get(location.hash)||pages.values().next().value;
     for(const page of pages.values()){
@@ -95,56 +131,58 @@ export async function showAdmin() {
     }
     document.querySelector('#judul').textContent=active.title;
     view.replaceChildren(active.panel);
+    if(loaders.has(active.panel)&&!loaded.has(active.panel)){loaded.add(active.panel);void loaders.get(active.panel)();}
   };
   if(adminNavigation) window.removeEventListener('hashchange',adminNavigation);
   adminNavigation=draw;
   window.addEventListener('hashchange',draw);
   const change=async(action,id,warning)=>{
     if(!confirm(warning)) return;
-    await adminRequest({action,id}); await showAdmin();
+    await adminRequest({action,id});
+    const panel=action==='revoke'?invitesPage:accountsPage;
+    await loaders.get(panel)();
+    const totals=await adminRequest({action:'summary'});
+    for(const [index,key] of ['stores','users','invites'].entries()){
+      const link=home.querySelectorAll('a')[index];
+      link.textContent=link.textContent.split(' · ')[0]+' · '+totals[key];
+    }
+    for(const [other,refresh] of loaders) if(other!==panel) loaded.delete(other);
+
   };
   accountsPage.append(element('h2','Akun dan anggota'));
-  const search=element('input');
-  search.type='search'; search.placeholder='Cari email atau nama toko'; search.setAttribute('aria-label',search.placeholder);
-  accountsPage.append(search);
-  const rows=[];
-  for(const u of users){
+  const remote=collection=>(page,query)=>adminRequest({action:'page',collection,page,query});
+  loaders.set(accountsPage,pagedList(accountsPage,remote('users'),u=>{
     const row=element('article'); row.className='admin-member';
     const identity=element('div');
     identity.append(element('strong',u.email),element('small',[u.store,u.role==='owner'?'Pemilik':u.role==='assistant'?'Asisten':''].filter(Boolean).join(' · ')));
     const status=element('span',u.id===self?'Admin':u.disabled?'Nonaktif':!u.confirmed?'Menunggu aktivasi':'Aktif');
     status.className='chip '+(u.disabled||!u.confirmed?'warn':'ok');
     row.append(identity,status);
-    rows.push({row,terms:[u.email,u.store].join(' ').toLowerCase()}); accountsPage.append(row);
-    if(u.id===self) continue;
+    if(u.id===self) return row;
     const manage=element('details'); manage.append(element('summary','Kelola akun'));
     const actions=element('div'); actions.className='row wrap';
     actions.append(button(u.disabled?'Aktifkan':'Nonaktifkan',()=>change(u.disabled?'enable':'disable',u.id,'Ubah akses login '+u.email+'?')));
     if(u.role==='assistant') actions.append(button('Lepas anggota',()=>change('remove',u.id,'Lepas '+u.email+' dari toko?')));
     const del=button('Hapus akun',()=>change('delete',u.id,'Hapus permanen '+u.email+'? Jika akun ini pemilik, toko dan data terkait juga akan terhapus.'));
     del.classList.add('danger'); actions.append(del); manage.append(actions); row.append(manage);
-  }
-  const empty=element('p','Tidak ada akun yang sesuai.'); empty.hidden=true; accountsPage.append(empty);
-  search.oninput=()=>{for(const {row,terms} of rows) row.hidden=!terms.includes(search.value.trim().toLowerCase()); empty.hidden=rows.some(({row})=>!row.hidden);};
+    return row;
+  },'Cari email atau nama toko'));
   invitesPage.append(element('h2','Undangan aktif'));
-  if(!invites.length) invitesPage.append(element('p','Belum ada undangan aktif.'));
-  for(const i of invites){
+  loaders.set(invitesPage,pagedList(invitesPage,remote('invites'),i=>{
     const row=element('article'); row.className='admin-member';
     const identity=element('div'); identity.append(element('strong',i.email),element('small',i.store));
-    row.append(identity,button('Cabut undangan',()=>change('revoke',i.id,'Cabut undangan '+i.email+'?')));invitesPage.append(row);
-  }
+    row.append(identity,button('Cabut undangan',()=>change('revoke',i.id,'Cabut undangan '+i.email+'?')));return row;
+  },'Cari email atau nama toko'));
   for(const [page,productsOnly] of [[storesPage,false],[productsPage,true]]) {
   page.append(element('h2',productsOnly?'Barang per toko':'Data toko'));
-  const picker=element('select'); picker.setAttribute('aria-label','Pilih toko');
-  picker.add(new Option('Pilih toko',''));
-  for(const store of stores) picker.add(new Option(store.name,store.id));
   const editor=element('section');
-  picker.onchange=async()=>{
-    editor.replaceChildren();
-    const store=stores.find(s=>s.id===picker.value);
-    if(store) try {await openStore(store,editor,self,productsOnly);} catch(error){if(store.id===picker.value) editor.replaceChildren(element('p',error.message));}
-  };
-  page.append(picker,editor);
+  let selected;
+  loaders.set(page,pagedList(page,remote('stores'),store=>button(store.name,async()=>{
+    selected=store.id;
+    try{await openStore(store,editor,self,productsOnly);}
+    catch(error){if(selected===store.id)editor.replaceChildren(element('p',error.message));}
+  }),'Cari nama toko',()=>{selected=null;editor.replaceChildren();}));
+  page.append(editor);
   }
   draw();
 }
@@ -171,15 +209,18 @@ async function openStore(store,editor,self,productsOnly) {
       if(productsOnly && table!=='products') continue;
       const group=element('details'); group.open=productsOnly; group.className='admin-category'; editor.append(group);
       group.append(element('summary',title+' ('+(data[table]?.length||0)+')'));
-      if (!data[table]?.length) group.append(element('p','Belum ada data.'));
-      for(const record of data[table]||[]){
+      const records=data[table]||[];
+      const refresh=pagedList(group,page=>{
+        const current=Math.max(1,Math.min(page,Math.ceil(records.length/20)));
+        return {page:current,total:records.length,rows:records.slice((current-1)*20,current*20)};
+      },record=>{
         const details=element('details'); details.append(element('summary',String(record.waktu ? new Date(record.waktu).toLocaleString('id-ID') : record.nama || record.key || record.id)),recordView(record));
-        group.append(details);
+
         const fields=table==='products'?{nama:'Nama produk',kategori:'Kategori',satuan:'Satuan',barcode:'Barcode',stok:'Stok',stokMinimum:'Stok minimum'}
           :table==='customers'?{nama:'Nama pelanggan'}
           :table==='settings'?({pemilik:{value:'Nama pemilik'},leadDays:{value:'Waktu pengiriman (hari)'}}[record.key]||{})
           :['expenses','withdrawals'].includes(table)?{jumlah:'Nominal (Rp)',catatan:'Catatan'}:{catatan:'Catatan'};
-        if(!Object.keys(fields).length) continue;
+        if(!Object.keys(fields).length) return details;
         const form=element('form'); form.className='admin-edit';
         const edit=button('Ubah',()=>{form.hidden=false; edit.hidden=true; form.querySelector('input').focus();});
         const close=()=>{form.hidden=true; edit.hidden=false;};
@@ -217,8 +258,10 @@ async function openStore(store,editor,self,productsOnly) {
             message.textContent='';close();
           }catch(error){message.textContent=error.message;}finally{save.disabled=false;cancel.disabled=false;}
         };
-        close();details.append(edit,form);
-      }
+        close();details.append(edit,form);return details;
+      });
+      if(group.open) void refresh();
+      else group.addEventListener('toggle',()=>{if(group.open)void refresh();},{once:true});
     }
   };
   if(row.admin_key) return await unlock();

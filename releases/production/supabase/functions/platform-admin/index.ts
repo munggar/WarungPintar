@@ -29,6 +29,27 @@ Deno.serve(async req => {
     }
     if (user.app_metadata.platform_admin !== true || !user.email_confirmed_at) return reply({error:'Akses admin diperlukan.'},403);
     const {action,id,revision,iv,ciphertext}=body;
+    if(action==='summary'){
+      const [summary]=await sql`select (select count(*) from auth.users)::int as users,(select count(*) from public.stores)::int as stores,(select count(*) from public.store_invites where accepted_at is null and expires_at>now())::int as invites`;
+      return reply({...summary,self:user.id});
+    }
+    if(action==='page'){
+      const {collection,page,query=''}=body;
+      if(!['users','stores','invites'].includes(collection)||!Number.isSafeInteger(page)||page<1||typeof query!=='string'||query.length>160) return reply({error:'Halaman tidak valid.'},400);
+      const result=await sql.begin('isolation level repeatable read read only',async tx=>{
+        const source=collection==='users'
+          ?tx`select u.id,u.email,u.email_confirmed_at is not null as confirmed,u.banned_until>now() as disabled,m.role,s.name as store,u.created_at from auth.users u left join public.store_members m on m.user_id=u.id left join public.stores s on s.id=m.store_id where strpos(lower(concat_ws(' ',u.email,s.name)),lower(${query}::text))>0`
+          :collection==='invites'
+          ?tx`select i.id,i.email,s.name as store,i.created_at from public.store_invites i join public.stores s on s.id=i.store_id where accepted_at is null and expires_at>now() and strpos(lower(concat_ws(' ',i.email,s.name)),lower(${query}::text))>0`
+          :tx`select id,name from public.stores where strpos(lower(name),lower(${query}::text))>0`;
+        const [count]=await tx`select count(*)::int as total from (${source}) r`;
+        const current=Math.min(page,Math.max(1,Math.ceil(count.total/20)));
+        const order=collection==='stores'?tx`name,id`:tx`created_at desc,id`;
+        const rows=await tx`select * from (${source}) r order by ${order} limit 20 offset ${(current-1)*20}`;
+        return {rows,total:count.total,page:current};
+      });
+      return reply(result);
+    }
     if (action==='list') return reply({
       users:await sql`select u.id,u.email,u.email_confirmed_at is not null as confirmed,u.banned_until>now() as disabled,m.role,s.name as store from auth.users u left join public.store_members m on m.user_id=u.id left join public.stores s on s.id=m.store_id order by u.created_at desc`,
       invites:await sql`select i.id,i.email,s.name as store from public.store_invites i join public.stores s on s.id=i.store_id where accepted_at is null and expires_at>now()`,
