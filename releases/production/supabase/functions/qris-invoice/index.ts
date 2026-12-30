@@ -1,7 +1,7 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.121.0';
 import QRCode from 'npm:qrcode@1.5.4';
 import { guardRequest, readPayload } from '../_shared/http.ts';
-import { currentVersion, merchantKeys, saveMerchant } from './merchant-store.ts';
+import { currentVersion, merchantKeys, saveMerchant, storeMemberRole, storeName } from './merchant-store.ts';
 import { checkMerchantAccess, invoiceImage, readProvider, validNotification } from './midtrans.js';
 import { DoitError, doitRequest, verifyWebhook } from './doit-client.ts';
 import {
@@ -244,9 +244,8 @@ Deno.serve(async request => {
       if (!token) return reply({ error: 'Silakan masuk kembali.' }, 401);
       const { data: { user }, error } = await admin.auth.getUser(token);
       if (error || !user) return reply({ error: 'Sesi login tidak valid.' }, 401);
-      const member = await admin.from('store_members').select('role').eq('store_id', storeId)
-        .eq('user_id', user.id).maybeSingle().throwOnError();
-      if (!member.data) return reply({ error: 'Akses toko ditolak.' }, 403);
+      const memberRole = await storeMemberRole(storeId, user.id);
+      if (!memberRole) return reply({ error: 'Akses toko ditolak.' }, 403);
 
       if (action === 'doit-status' || action === 'doit-onboard') {
         const existing = await getDoitMerchant(storeId, 'sandbox');
@@ -266,16 +265,17 @@ Deno.serve(async request => {
           return reply({ provider: 'doit', environment: 'sandbox',
             merchant: existing ? { merchantId: existing.merchant_id, status: existing.kyc_status, onboardingUrl: existing.onboarding_url } : null });
         }
-        if (member.data.role !== 'owner') return reply({ error: 'Hanya pemilik toko yang dapat memulai aktivasi merchant.' }, 403);
+        if (memberRole !== 'owner') return reply({ error: 'Hanya pemilik toko yang dapat memulai aktivasi merchant.' }, 403);
         if (existing) return reply({ provider: 'doit', environment: 'sandbox',
           merchant: { merchantId: existing.merchant_id, status: existing.kyc_status, onboardingUrl: existing.onboarding_url } });
-        const store = await admin.from('stores').select('name').eq('id', storeId).single().throwOnError();
+        const registeredStoreName = await storeName(storeId);
+        if (!registeredStoreName) return reply({ error: 'Toko tidak ditemukan.' }, 404);
         const email = String(user.email || '').trim().toLowerCase();
         if (!email) return reply({ error: 'Akun pemilik tidak memiliki alamat email untuk aktivasi merchant.' }, 400);
         const created = await doitRequest(doitKey(), '/submerchants', {
           method: 'POST',
           idempotencyKey: `warungpintar-submerchant-${storeId}`,
-          body: { type: 'personal', name: String(store.data.name).slice(0, 120), email,
+          body: { type: 'personal', name: registeredStoreName.slice(0, 120), email,
             profile: { category: 'goods', industry: 'retail', description: 'Toko ritel menggunakan WarungPintar.' } },
         });
         if (typeof created.id !== 'string' || !created.id.startsWith('ten_')) throw new Error('Respons sub-merchant doit.id tidak valid.');
@@ -300,7 +300,7 @@ Deno.serve(async request => {
       }
 
       if (action === 'merchant-status' || action === 'connect-merchant') {
-        if (member.data.role !== 'owner') return reply({ error: 'Hanya pemilik yang dapat mengatur merchant.' }, 403);
+        if (memberRole !== 'owner') return reply({ error: 'Hanya pemilik yang dapat mengatur merchant.' }, 403);
         if (action === 'merchant-status') {
           return reply({ configured: Boolean(await currentVersion(storeId) || legacyMerchant(storeId)) });
         }

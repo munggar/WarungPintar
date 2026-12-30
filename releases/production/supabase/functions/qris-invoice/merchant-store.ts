@@ -5,6 +5,17 @@ const sql = postgres(Deno.env.get('SUPABASE_DB_URL')!, {
   prepare: false, max: 1, idle_timeout: 10, connect_timeout: 5,
 });
 
+export async function storeMemberRole(storeId: string, userId: string) {
+  const [member] = await sql`select role from public.store_members
+    where store_id = ${storeId} and user_id = ${userId}`;
+  return member?.role as string | undefined;
+}
+
+export async function storeName(storeId: string) {
+  const [store] = await sql`select name from public.stores where id = ${storeId}`;
+  return store?.name as string | undefined;
+}
+
 export async function currentVersion(storeId: string) {
   const [row] = await sql`select id from private.qris_merchants where store_id = ${storeId} and active`;
   return row?.id as string | undefined;

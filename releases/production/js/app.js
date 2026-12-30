@@ -524,7 +524,7 @@ function renderCart() {
     ${S.metode === 'kasbon' ? `<label class="field"><span>Pelanggan</span><select id="custsel"><option value="">Pilih pelanggan</option>${custOpts.map(([v, l]) => `<option value="${esc(v)}"${v === S.custId ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></label>
       <button class="btn small" data-act="newcust">Tambah pelanggan baru</button>
       <label class="field"><span>Tanggal jatuh tempo</span><input id="jt" type="date" value="${esc(S.jt)}"></label>` : ''}
-    ${S.metode === 'qris' ? `<p class="muted small">${navigator.onLine ? 'Nominal terisi otomatis saat QR dipindai. Pembayaran dikonfirmasi oleh Midtrans.' : 'Hubungkan ke internet untuk membuat tagihan QRIS.'}</p>` : ''}
+    ${S.metode === 'qris' ? `<p class="muted small">${navigator.onLine ? 'Tagihan QR dinamis memakai total belanja. Status lunas dikonfirmasi otomatis setelah penyedia pembayaran memverifikasi transaksi.' : 'Hubungkan ke internet untuk membuat tagihan QRIS.'}</p>` : ''}
     <button class="btn primary big" data-act="checkout" ${S.cart.length && !S.checkoutInProgress && (S.metode !== 'qris' || navigator.onLine) ? '' : 'disabled'}>${S.checkoutInProgress ? 'Memproses transaksi…' : S.metode === 'qris' ? 'Buat tagihan QRIS' : 'Simpan transaksi'}</button>
     ${S.cart.length ? '<button class="btn ghost small" data-act="clearcart">Kosongkan keranjang</button>' : ''}`;
   const received = $('#terima');
