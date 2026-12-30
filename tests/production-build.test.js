@@ -51,7 +51,7 @@ test('production output is built atomically, verified and reused only when ident
   for (const elementId of ['toko', 'judul', 'view', 'nav', 'dlg', 'toast']) {
     assert.ok(html.includes('id="' + elementId + '"'), 'production shell must include #' + elementId);
   }
-  const brokenLegacyShell = '<!doctype html><html><head><script src="js/app.js?v=legacy"></script></head><body><div id="app"></div></body></html>';
+  const brokenLegacyShell = '<!doctype html><html><head><meta name="wp-environment" content="production"><meta name="wp-build-id" content="' + first.buildId + '"><script src="js/app.js?v=legacy"></script></head><body><div id="app"></div></body></html>';
   await writeFile(path.join(output, 'index.html'), brokenLegacyShell);
   await assert.rejects(verifyProductionOutput(output), /index.html production harus memuat js\/app\.js sebagai ES module/);
   await writeFile(path.join(output, 'index.html'), html);
