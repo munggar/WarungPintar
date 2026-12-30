@@ -1,6 +1,6 @@
 import { adminRequest, logout } from './supabase.js';
 import { renderAdminDashboard } from './admin-dashboard.js';
-import { openRecoveryEnvelope, encryptJson, decryptJson, makePasswordEnvelope, openPasswordEnvelope } from './crypto.js';
+import { encryptJson, decryptJson } from './crypto.js';
 
 function element(tag, text) {
   const node=document.createElement(tag);
@@ -29,13 +29,6 @@ function recordView(record) {
     list.append(element('dt',labels[key]||key),cell);
   }
   return list;
-}
-function secretField(label) {
-  const wrapper=element('label',label);
-  wrapper.className='field';
-  const input=element('input');
-  input.type='password'; input.autocomplete='new-password'; wrapper.append(input);
-  return {wrapper,input};
 }
 function pagedList(parent,load,renderRow,placeholder,onNavigate=()=>{}) {
   let current=1, sequence=0, timer;
@@ -215,20 +208,13 @@ async function openStore(store,editor,self,productsOnly) {
   editor.replaceChildren(section);
   editor=section;
   editor.append(element('h3',store.name));
-  const storageKey='wp-admin-envelope:'+self+':'+store.id;
-  const previous=localStorage.getItem(storageKey);
-  const recovery=secretField('Kunci pemulihan toko');
-  const password=secretField('Frasa sandi admin untuk kunci toko di perangkat ini');
   const row=await adminRequest({action:'read',id:store.id});
-  if(!row.admin_key && !previous) editor.append(element('p','Pemilik dapat mengaktifkan akses admin di Pengaturan. Jika Anda memiliki kunci pemulihan toko, masukkan di bawah.'),recovery.wrapper);
-  if(!row.admin_key) editor.append(password.wrapper);
-  const unlock=async()=>{
-    if(!row.admin_key && password.input.value.length<12) throw Error('Gunakan frasa sandi minimal 12 karakter.');
-    const key=row.admin_key ? await crypto.subtle.importKey('raw', Uint8Array.from(atob(row.admin_key), c=>c.charCodeAt(0)), 'AES-GCM', false, ['encrypt','decrypt']) : previous?await openPasswordEnvelope(JSON.parse(previous),password.input.value):await openRecoveryEnvelope({salt:row.recovery_salt,iv:row.recovery_iv,wrapped:row.recovery_wrapped_key},recovery.input.value.trim());
-    const data=await decryptJson(key,row);
-    if(!row.admin_key && !previous) localStorage.setItem(storageKey,JSON.stringify(await makePasswordEnvelope(key,password.input.value)));
-    password.input.value=''; recovery.input.value='';
-    editor.replaceChildren(element('h3',store.name));
+  if(typeof row.admin_key!=='string'||!row.admin_key) {
+    editor.append(element('p','Akses otomatis belum tersedia. Pemilik toko perlu login ke WarungPintar dengan koneksi internet agar kunci enkripsi tersimpan di Supabase Vault. Tidak perlu mengaktifkan izin secara manual atau membagikan kunci pemulihan kepada admin.'));
+    return;
+  }
+  const key=await crypto.subtle.importKey('raw',Uint8Array.from(atob(row.admin_key),c=>c.charCodeAt(0)),'AES-GCM',false,['encrypt','decrypt']);
+  const data=await decryptJson(key,row);
     for(const [table,title] of Object.entries({sales:'Penjualan',purchases:'Pembelian',expenses:'Pengeluaran',payments:'Pembayaran',debts:'Kasbon',withdrawals:'Penarikan',products:'Produk',customers:'Pelanggan',settings:'Pengaturan toko'})){
       if(productsOnly && table!=='products') continue;
       const group=element('details'); group.open=productsOnly; group.className='admin-category'; editor.append(group);
@@ -287,9 +273,5 @@ async function openStore(store,editor,self,productsOnly) {
       if(group.open) void refresh();
       else group.addEventListener('toggle',()=>{if(group.open)void refresh();},{once:true});
     }
-  };
-  if(row.admin_key) return await unlock();
-  editor.append(button('Buka transaksi',unlock));
-  if(previous)editor.append(button('Gunakan kunci pemulihan lagi',()=>{localStorage.removeItem(storageKey);return openStore(store,editor,self,productsOnly);}));
 }
 

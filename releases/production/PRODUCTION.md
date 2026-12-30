@@ -17,6 +17,12 @@ Frontend ditujukan ke `https://warungpintar-jjd1.onrender.com`. Domain tersebut 
 | `/*` | `Content-Security-Policy` | `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' https://vlfnwihjduzbfugyemjx.supabase.co; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'` |
 | `/sw.js` | `Cache-Control` | `no-cache` |
 
+## Akses administrator platform ke data toko
+
+Saat pemilik membuat akun, formulir pendaftaran menjelaskan bahwa administrator resmi WarungPintar dapat mengakses data toko yang tersinkron untuk dukungan dan pengelolaan layanan. Persetujuan diterapkan otomatis: setelah pemilik pertama kali login secara online, aplikasi menyimpan kunci enkripsi toko ke Supabase Vault melalui Edge Function `platform-admin`. Pemilik lama yang login kembali juga diaktifkan otomatis. Asisten tidak dapat memberikan akses ini; Edge Function hanya menerima grant dari pemilik toko yang terautentikasi.
+
+Data toko tetap disimpan sebagai ciphertext AES-GCM. Kunci akses administrator disimpan sebagai secret di Supabase Vault dan hanya dikembalikan oleh endpoint admin yang memverifikasi klaim administrator platform. Bila aktivasi Vault gagal sementara, login dan sinkronisasi toko tetap berjalan, lalu aplikasi mencoba kembali pada sinkronisasi online berikutnya.
+
 ## Supabase
 
 Migrasi database untuk proyek Supabase baru ada di `releases/production/supabase/migrations/`. Riwayat Supabase sebelum migrasi proyek tetap tersimpan di `supabase/` pada root repositori. Frontend produksi memakai publishable key di `releases/production/js/config.js`.

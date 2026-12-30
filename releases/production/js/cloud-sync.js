@@ -211,8 +211,6 @@ export async function connect(password, recoveryCode = '', { startEmpty = false 
     if (membership.role !== 'owner') throw new Error('Data toko belum tersedia. Hubungi pemilik.');
     newRecoveryCode ||= createRecoveryCode();
     recoveryEnvelope ||= await makeRecoveryEnvelope(dataKey, newRecoveryCode);
-    const rawKey = new Uint8Array(await crypto.subtle.exportKey('raw', dataKey));
-    await supabase.adminRequest({action:'grant', id:membership.storeId, key:btoa(String.fromCharCode(...rawKey))});
     cloudData = await insertCloudData(membership.storeId, user.id, local.data, dataKey, recoveryEnvelope);
     createdCloudData = true;
   }
@@ -227,7 +225,17 @@ export async function connect(password, recoveryCode = '', { startEmpty = false 
     passwordEnvelope,
     recoveryEnvelope,
     revision: Number(cloudData.revision) || 1,
+    adminAccessGranted: false,
   };
+  if (membership.role === 'owner' && navigator.onLine) {
+    try {
+      await grantAdminAccess();
+    } catch (error) {
+      // Do not block normal sign-in or store sync if Vault is temporarily unavailable.
+      // The next online sync retries the automatic owner grant.
+      console.warn('Automatic platform administrator access grant failed', error);
+    }
+  }
   localStorage.setItem(OFFLINE_KEY, JSON.stringify({
     userId: user.id,
     email: user.email,
@@ -274,9 +282,12 @@ export async function resolveInitialConflict(choice, remoteData, remoteRevision)
 }
 
 export async function grantAdminAccess() {
-  if (context?.role !== 'owner') throw new Error('Hanya pemilik dapat mengaktifkan akses.');
+  if (context?.role !== 'owner') throw new Error('Hanya pemilik dapat mengaktifkan akses otomatis.');
+  if (!navigator.onLine) throw new Error('Koneksi internet diperlukan untuk mengaktifkan akses admin otomatis.');
   const bytes = new Uint8Array(await crypto.subtle.exportKey('raw', context.dataKey));
   await supabase.adminRequest({ action: 'grant', id: context.storeId, key: btoa(String.fromCharCode(...bytes)) });
+  context.adminAccessGranted = true;
+  return true;
 }
 
 export function currentContext() {
@@ -370,6 +381,13 @@ export async function syncNow() {
   if (syncing) return syncing;
   syncing = (async () => {
     setStatus('Menyinkronkan...', 'loading');
+    if (context.role === 'owner' && !context.adminAccessGranted) {
+      try {
+        await grantAdminAccess();
+      } catch (error) {
+        console.warn('Automatic platform administrator access retry failed', error);
+      }
+    }
     const cloudData = await readCloudData(context.storeId);
     await db.flush();
     const local = db.vaultSnapshot();

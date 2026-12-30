@@ -170,12 +170,16 @@ function renderAuth(message = S.authMessage) {
   const formTitle = invited ? 'Buat kata sandi asisten' : reset ? 'Kata sandi baru' : S.authMode === 'register' ? 'Buat akun pemilik' : 'Masuk ke toko';
   const allowCredentialAutofill = !invited && !reset && S.authMode === 'login';
   const recovery = `<label class="field"><span>Kunci pemulihan (opsional)</span><input name="recovery" autocomplete="off" placeholder="Diperlukan setelah kata sandi diubah atau saat asisten membuka data"><small>Pemilik membagikan kunci pemulihan kepada asisten melalui saluran terpisah yang aman.</small></label>`;
+  const adminAccessNotice = S.authMode === 'register' && !invited && !reset
+    ? `<aside class="auth-admin-access-notice"><strong>Akses administrator platform</strong><p>Dengan membuat akun pemilik, Anda menyetujui administrator resmi WarungPintar dapat mengakses data toko yang tersinkron, termasuk produk, stok, penjualan, pembelian, pelanggan, kasbon, pengeluaran, dan pengaturan, untuk dukungan serta pengelolaan layanan. Akses aktif otomatis setelah sinkronisasi pertama. Data tetap terenkripsi saat disimpan di server.</p></aside>`
+    : '';
   const confirmationNotice = !invited && !reset && S.authMode === 'login' && S.authNeedsConfirmation
     ? `<div class="auth-confirmation-notice"><p><strong>Belum menerima email?</strong> Periksa folder Spam atau Promosi. Anda dapat meminta Supabase mengirim ulang tautan konfirmasi.</p><button class="btn" type="button" data-act="resend-confirmation">Kirim ulang email konfirmasi</button></div>`
     : '';
   $('#view').innerHTML = `<section class="card auth-card">
     <h2>${formTitle}</h2>
     <p class="muted">${esc(message || 'Data bisnis dienkripsi saat disinkronkan. Admin WarungPintar dapat mengelola data toko baru.')}</p>
+    ${adminAccessNotice}
     <form id="auth-form" autocomplete="${allowCredentialAutofill ? 'on' : 'off'}" data-credential-autofill="${allowCredentialAutofill ? 'login' : 'off'}">
       ${!invited && !reset ? `<label class="field"><span>Email</span><input name="email" type="email" value="${esc(S.authEmail)}" required autocomplete="${allowCredentialAutofill ? 'username' : 'off'}"></label>` : `<label class="field"><span>Email akun</span><input name="email" type="email" value="${esc(S.authFlow?.email || '')}" readonly autocomplete="off"></label>`}
       ${S.authMode === 'register' && !invited && !reset ? '<label class="field"><span>Nama toko</span><input name="storeName" required maxlength="120" autocomplete="off"></label>' : ''}
@@ -1391,7 +1395,7 @@ function vPengaturan() {
       <label class="field"><span>Perkiraan waktu pengiriman barang (hari)</span><input id="s-lead" type="number" min="1" max="14" value="${esc(S.cfg.leadDays || 2)}"><small>Digunakan untuk memperkirakan kebutuhan pengisian stok.</small></label>
       <button class="btn primary" data-act="saveprofile">Simpan profil</button>` : '<p class="muted">Pemilik mengelola profil toko, laporan dan akses anggota.</p>'}</section>
   <section class="card"><h2>Rekening transfer</h2><p class="muted small">Informasi rekening ini ditampilkan kepada kasir dan pelanggan saat metode transfer dipilih. Pembayaran tetap perlu diperiksa secara manual.</p>${transferAccountDetails()}</section>
-  ${OWNER() ? `<section class="card"><h2>Akses transaksi oleh admin</h2><p>Izinkan admin WarungPintar membaca dan memperbarui transaksi toko ini meski Anda sedang keluar.</p><button class="btn" data-act="grant-admin">Aktifkan akses admin</button></section><section class="card"><h2>QRIS toko</h2><p class="muted small">Unggah kode QRIS statis milik toko. Berkas utama disimpan secara privat di Supabase Storage, sedangkan salinan offline disimpan dalam penyimpanan toko terenkripsi. Pembayaran tidak diverifikasi secara otomatis.</p>
+  ${OWNER() ? `<section class="card"><h2>QRIS toko</h2><p class="muted small">Unggah kode QRIS statis milik toko. Berkas utama disimpan secara privat di Supabase Storage, sedangkan salinan offline disimpan dalam penyimpanan toko terenkripsi. Pembayaran tidak diverifikasi secara otomatis.</p>
     ${S.qrisStorageError ? `<p class="err">Penyimpanan QRIS belum tersedia: ${esc(S.qrisStorageError)}. Pastikan migrasi penyimpanan QRIS telah dijalankan dan koneksi Supabase tersedia.</p>` : ''}
     <p class="qris-state">${S.cfg.qrisImage ? '<span class="chip ok">QRIS tersedia</span>' : '<span class="chip warn">Belum dikonfigurasi</span>'}</p>
     ${S.cfg.qrisImage ? `<img class="qris-preview" src="${esc(S.cfg.qrisImage)}" alt="Pratinjau QRIS toko"><div class="row wrap"><label class="btn">Ganti gambar<input id="qris-file" type="file" accept="image/png,image/jpeg,.png,.jpg,.jpeg" hidden></label><button class="btn danger" data-act="delete-qris">Hapus QRIS</button></div>` : `<label class="btn">Pilih gambar QRIS<input id="qris-file" type="file" accept="image/png,image/jpeg,.png,.jpg,.jpeg" hidden></label>`}
@@ -1410,11 +1414,6 @@ function vPengaturan() {
 
 /* ============ Aksi ============ */
 const A = {
-  'grant-admin': async () => {
-    if (!OWNER() || !await confirmModal('Izinkan admin mengakses transaksi toko?', 'Aktifkan akses', 'Kunci akses toko akan disimpan di Supabase Vault.')) return;
-    await cloud.grantAdminAccess();
-    toast('Akses transaksi admin sudah aktif.');
-  },
   add: (d) => addToCart(d.id),
   inc: (d) => addToCart(d.id),
   dec: (d) => { const c = S.cart.find((x) => x.id === d.id); if (!c) return; if (--c.qty <= 0) S.cart = S.cart.filter((x) => x !== c); renderCart(); },
