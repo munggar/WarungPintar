@@ -52,23 +52,40 @@ export async function showAdmin() {
   }
   const {users,stores,invites,self}=accounts;
   const nav=document.querySelector('#nav');
-  nav.dataset.count='3';
+  nav.dataset.count='5';
   const pages=new Map();
-  const addPage=(id,title,icon)=>{
+  const addPage=(id,title)=>{
     const panel=element('section');
     panel.className='card admin-page';
     const link=element('a');
     link.href='#/admin/'+id;
-    const glyph=element('span',icon);
+    const glyph=element('span');
+    const paths={
+      beranda:'M3 10L12 3l9 7v11h-6v-7H9v7H3z',
+      toko:'M4 10v11h16V10M3 10l2-7h14l2 7M3 10q2 4 5 0 4 4 8 0 3 4 5 0M8 21v-7h5v7',
+      produk:'M3 7l9-5 9 5v10l-9 5-9-5zM3 7l9 5 9-5M12 12v10',
+      akun:'M8 7a4 4 0 1 0 8 0 4 4 0 1 0-8 0M4 21v-2a8 6 0 0 1 16 0v2z',
+      undangan:'M2 5h20v14H2zM2 5l10 8L22 5'
+    };
+    const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
+    svg.setAttribute('viewBox','0 0 24 24'); svg.setAttribute('width','22'); svg.setAttribute('height','22');
+    svg.setAttribute('fill','none'); svg.setAttribute('stroke','currentColor'); svg.setAttribute('stroke-width','1.7'); svg.setAttribute('stroke-linejoin','round');
+    const path=document.createElementNS(svg.namespaceURI,'path'); path.setAttribute('d',paths[id]); svg.append(path);glyph.append(svg);
     glyph.setAttribute('aria-hidden','true');
     link.append(glyph,element('span',title));
     nav.append(link);
     pages.set(link.hash,{panel,link,title});
     return panel;
   };
-  const accountsPage=addPage('akun','Akun','♙');
-  const invitesPage=addPage('undangan','Undangan','✉');
-  const storesPage=addPage('toko','Toko','⌂');
+  const home=addPage('beranda','Beranda');
+  const storesPage=addPage('toko','Toko');
+  const productsPage=addPage('produk','Produk');
+  const accountsPage=addPage('akun','Akun');
+  const invitesPage=addPage('undangan','Undangan');
+  home.append(element('h2','Ringkasan administrasi'));
+  for(const [id,label,count] of [['toko','Toko',stores.length],['akun','Akun',users.length],['undangan','Undangan aktif',invites.length]]){
+    const link=element('a',label+' · '+count);link.href='#/admin/'+id;link.className='btn';home.append(link);
+  }
   const draw=()=>{
     const active=pages.get(location.hash)||pages.values().next().value;
     for(const page of pages.values()){
@@ -116,7 +133,8 @@ export async function showAdmin() {
     const identity=element('div'); identity.append(element('strong',i.email),element('small',i.store));
     row.append(identity,button('Cabut undangan',()=>change('revoke',i.id,'Cabut undangan '+i.email+'?')));invitesPage.append(row);
   }
-  storesPage.append(element('h2','Data toko'));
+  for(const [page,productsOnly] of [[storesPage,false],[productsPage,true]]) {
+  page.append(element('h2',productsOnly?'Barang per toko':'Data toko'));
   const picker=element('select'); picker.setAttribute('aria-label','Pilih toko');
   picker.add(new Option('Pilih toko',''));
   for(const store of stores) picker.add(new Option(store.name,store.id));
@@ -124,11 +142,13 @@ export async function showAdmin() {
   picker.onchange=async()=>{
     editor.replaceChildren();
     const store=stores.find(s=>s.id===picker.value);
-    if(store) try {await openStore(store,editor,self);} catch(error){if(store.id===picker.value) editor.replaceChildren(element('p',error.message));}
+    if(store) try {await openStore(store,editor,self,productsOnly);} catch(error){if(store.id===picker.value) editor.replaceChildren(element('p',error.message));}
   };
-  storesPage.append(picker,editor); draw();
+  page.append(picker,editor);
+  }
+  draw();
 }
-async function openStore(store,editor,self) {
+async function openStore(store,editor,self,productsOnly) {
   const section=element('section');
   editor.replaceChildren(section);
   editor=section;
@@ -148,13 +168,14 @@ async function openStore(store,editor,self) {
     password.input.value=''; recovery.input.value='';
     editor.replaceChildren(element('h3',store.name));
     for(const [table,title] of Object.entries({sales:'Penjualan',purchases:'Pembelian',expenses:'Pengeluaran',payments:'Pembayaran',debts:'Kasbon',withdrawals:'Penarikan',products:'Produk',customers:'Pelanggan',settings:'Pengaturan toko'})){
-      const group=element('details'); group.className='admin-category'; editor.append(group);
+      if(productsOnly && table!=='products') continue;
+      const group=element('details'); group.open=productsOnly; group.className='admin-category'; editor.append(group);
       group.append(element('summary',title+' ('+(data[table]?.length||0)+')'));
       if (!data[table]?.length) group.append(element('p','Belum ada data.'));
       for(const record of data[table]||[]){
         const details=element('details'); details.append(element('summary',String(record.waktu ? new Date(record.waktu).toLocaleString('id-ID') : record.nama || record.key || record.id)),recordView(record));
         group.append(details);
-        const fields=table==='products'?{nama:'Nama produk',hargaBeli:'Harga beli',hargaJual:'Harga jual',stokMinimum:'Stok minimum'}
+        const fields=table==='products'?{nama:'Nama produk',kategori:'Kategori',satuan:'Satuan',barcode:'Barcode',stok:'Stok',stokMinimum:'Stok minimum'}
           :table==='customers'?{nama:'Nama pelanggan'}
           :table==='settings'?({pemilik:{value:'Nama pemilik'},leadDays:{value:'Waktu pengiriman (hari)'}}[record.key]||{})
           :['expenses','withdrawals'].includes(table)?{jumlah:'Nominal (Rp)',catatan:'Catatan'}:{catatan:'Catatan'};
@@ -165,8 +186,8 @@ async function openStore(store,editor,self) {
         for(const [field,label] of Object.entries(fields)){
           const wrapper=element('label',label); wrapper.className='field';
           const input=element('input'); input.name=field;
-          const numeric=['hargaBeli','hargaJual','stokMinimum','jumlah'].includes(field)||record.key==='leadDays';
-          input.type=numeric?'number':'text'; input.required=field!=='catatan';
+          const numeric=['stok','stokMinimum','jumlah'].includes(field)||record.key==='leadDays';
+          input.type=numeric?'number':'text'; input.required=!['catatan','barcode'].includes(field);
           if(numeric){input.min=(field==='jumlah'||record.key==='leadDays')?'1':'0';input.step='1';input.max=record.key==='leadDays'?'14':String(Number.MAX_SAFE_INTEGER);}
           input.defaultValue=record[field]??''; wrapper.append(input);form.append(wrapper);
         }
@@ -184,11 +205,11 @@ async function openStore(store,editor,self) {
             revised[field]=input.type==='number'?input.valueAsNumber:input.value.trim();
             if(input.required && revised[field]===''){message.textContent='Lengkapi kolom yang wajib diisi.';return;}
           }
-          if(table==='products' && revised.hargaJual<revised.hargaBeli){message.textContent='Harga jual lebih rendah dari harga beli.';return;}
+          if(table==='products' && revised.barcode && next.products.some(p=>p.id!==revised.id && p.barcode===revised.barcode)){message.textContent='Barcode sudah dipakai produk lain.';return;}
           save.disabled=true;cancel.disabled=true;
           try{
             const encrypted=await encryptJson(key,next);
-            const result=await adminRequest({action:'save',id:store.id,revision,...encrypted});
+            const result=await adminRequest({action:'save',id:store.id,revision,...encrypted,proofKey:row.admin_key?undefined:btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.exportKey('raw',key))))});
             row.revision=result.revision;Object.assign(record,revised);
             for(const field of Object.keys(fields))form.elements.namedItem(field).defaultValue=record[field];
             details.querySelector('dl').replaceWith(recordView(record));
@@ -202,6 +223,6 @@ async function openStore(store,editor,self) {
   };
   if(row.admin_key) return await unlock();
   editor.append(button('Buka transaksi',unlock));
-  if(previous)editor.append(button('Gunakan kunci pemulihan lagi',()=>{localStorage.removeItem(storageKey);return openStore(store,editor,self);}));
+  if(previous)editor.append(button('Gunakan kunci pemulihan lagi',()=>{localStorage.removeItem(storageKey);return openStore(store,editor,self,productsOnly);}));
 }
 

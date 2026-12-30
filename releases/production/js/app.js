@@ -113,7 +113,7 @@ function renderAuth(message = S.authMessage) {
     : '';
   $('#view').innerHTML = `<section class="card auth-card">
     <h2>${formTitle}</h2>
-    <p class="muted">${esc(message || 'Data bisnis dienkripsi sebelum disinkronkan ke server.')}</p>
+    <p class="muted">${esc(message || 'Data bisnis dienkripsi saat disinkronkan. Admin WarungPintar dapat mengelola data toko baru.')}</p>
     <form id="auth-form">
       ${!invited && !reset ? `<label class="field"><span>Email</span><input name="email" type="email" value="${esc(S.authEmail)}" required autocomplete="email"></label>` : `<label class="field"><span>Email akun</span><input name="email" type="email" value="${esc(S.authFlow?.email || '')}" readonly></label>`}
       ${S.authMode === 'register' && !invited && !reset ? '<label class="field"><span>Nama toko</span><input name="storeName" required maxlength="120" autocomplete="organization"></label>' : ''}

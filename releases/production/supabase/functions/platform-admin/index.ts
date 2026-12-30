@@ -41,6 +41,16 @@ Deno.serve(async req => {
     }
     if (action==='save') {
       if (!Number.isSafeInteger(revision)||typeof ciphertext!=='string'||typeof iv!=='string'||iv.length!==16) return reply({error:'Data tidak valid.'},400);
+      const [original]=await sql`select d.iv,d.ciphertext,(select decrypted_secret from vault.decrypted_secrets where name='wp-admin-store:'||d.store_id::text) as vault_key from public.store_data d where d.store_id=${id} and d.revision=${revision}`;
+      if(!original) return reply({error:'Data berubah. Buka kembali toko.'},409);
+      const bytes=(value:string)=>Uint8Array.from(atob(value),c=>c.charCodeAt(0));
+      const key=await crypto.subtle.importKey('raw',bytes(original.vault_key || body.proofKey),'AES-GCM',false,['decrypt']);
+      const prices=async (iv:string,cipher:string)=>{
+        const plain=await crypto.subtle.decrypt({name:'AES-GCM',iv:bytes(iv)},key,bytes(cipher));
+        const data=JSON.parse(new TextDecoder().decode(plain));
+        return JSON.stringify(data.products.map((p:{id:string,hargaBeli:number,hargaJual:number})=>[p.id,p.hargaBeli,p.hargaJual]).sort((a:unknown[],b:unknown[])=>String(a[0]).localeCompare(String(b[0]))));
+      };
+      if(await prices(original.iv,original.ciphertext)!==await prices(iv,ciphertext)) return reply({error:'Admin tidak dapat mengubah harga produk.'},403);
       const rows=await sql`update public.store_data set ciphertext=${ciphertext},iv=${iv},revision=revision+1,updated_at=now(),updated_by=${user.id} where store_id=${id} and revision=${revision} returning revision`;
       return rows.length?reply(rows[0]):reply({error:'Data toko berubah. Buka kembali transaksi.'},409);
     }

@@ -211,6 +211,8 @@ export async function connect(password, recoveryCode = '', { startEmpty = false 
     if (membership.role !== 'owner') throw new Error('Data toko belum tersedia. Hubungi pemilik.');
     newRecoveryCode ||= createRecoveryCode();
     recoveryEnvelope ||= await makeRecoveryEnvelope(dataKey, newRecoveryCode);
+    const rawKey = new Uint8Array(await crypto.subtle.exportKey('raw', dataKey));
+    await supabase.adminRequest({action:'grant', id:membership.storeId, key:btoa(String.fromCharCode(...rawKey))});
     cloudData = await insertCloudData(membership.storeId, user.id, local.data, dataKey, recoveryEnvelope);
     createdCloudData = true;
   }
