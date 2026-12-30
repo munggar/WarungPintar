@@ -40,23 +40,24 @@ Sebelum digunakan pelanggan, lakukan satu siklus pendaftaran pemilik, verifikasi
 
 ## QRIS dinamis di kasir
 
-Kasir memilih QRIS lalu **Buat tagihan QRIS**. Nominal pada QR berasal dari total penjualan dalam rupiah. Pelanggan dapat memindai atau mengunduh QR. Stok dicadangkan setelah kode berhasil diterbitkan. Tagihan masuk laporan setelah Midtrans mengonfirmasi pembayaran. Jika Midtrans melaporkan kedaluwarsa, ditolak, atau dibatalkan, aplikasi mengembalikan stok saat data toko dibuka. Tagihan statis yang dibuat sebelum pembaruan tetap dapat diselesaikan di daftar transaksi tertunda.
+Kasir memilih QRIS lalu **Buat tagihan QRIS**. Nominal QR berasal dari total penjualan. QR dibuat untuk setiap transaksi dan bayarannya otomatis mengesahkan struk setelah doit.id mengirim webhook bertanda tangan atau API mengonfirmasi status lunas. Tagihan statis terdahulu tetap tersimpan untuk penyelesaian manual.
 
 ### Aktivasi oleh pemilik toko
 
 1. Daftar atau masuk ke akun pemilik WarungPintar.
-2. Gunakan akun merchant Midtrans milik toko yang sudah mengaktifkan QRIS Core API Production dan mengatur rekening pencairan di Midtrans.
-3. Di WarungPintar buka **Menu → Pengaturan → QRIS dinamis → Hubungkan Midtrans**. Masukkan **Server Key** dengan izin baca/tulis Core API dan **Signature Secret Key** dari **Midtrans Production → Settings → Access Keys → Payment**. Pengaturan ini juga dapat digunakan untuk memperbarui kunci.
-4. Di kasir pilih barang, **QRIS → Buat tagihan QRIS**. Setiap tagihan menggunakan koneksi merchant toko tersebut. Bukti pelunasan berasal dari pemeriksaan status Midtrans. [Access Keys Midtrans](https://docs.midtrans.com/docs/access-keys)
+2. Buka **Menu → Pengaturan → QRIS dinamis · doit.id**, lalu pilih **Daftarkan merchant sandbox**. Akun merchant sandbox dibuat dari backend WarungPintar; pemilik tidak perlu menempel API key.
+3. Di kasir pilih barang lalu **QRIS → Buat tagihan QRIS**. Untuk menyelesaikan simulasi, buka transaksi sandbox di portal doit.id dan pilih **Simulasikan lunas**. Webhook doit.id kemudian mengubah struk menjadi lunas otomatis.
+
+Sandbox tidak memproses uang sungguhan. Agar toko dapat menerima pembayaran asli, akun Platform WarungPintar dan merchant toko masing-masing perlu disetujui untuk produksi dan rekening payout terverifikasi.
 
 ### Deployment backend oleh pengelola
 
-1. Jalankan dari `releases/production`. Di Supabase CLI v3, cek rencana dengan `supabase db push --remote=vlfnwihjduzbfugyemjx --dry-run --skip-vault --workdir .` lalu terapkan dengan mengganti `--dry-run` menjadi `--yes`. Migrasi QRIS membuat ledger tagihan dan tabel privat yang mengaitkan setiap toko dengan kredensial terenkripsi di Supabase Vault.
-2. Deploy dengan `supabase functions deploy qris-invoice --remote=vlfnwihjduzbfugyemjx --workdir . --use-api --yes`. Fungsi memakai koneksi database bawaan Supabase. Hanya pemilik yang boleh menyimpan kunci toko. Kasir dapat membuat tagihan dengan akun anggota toko.
-3. Konfigurasi lama `QRIS_MERCHANTS_JSON` tetap diperlukan untuk tagihan lama yang memakai konfigurasi tersebut. Akun baru mengatur koneksinya sendiri di WarungPintar. Setiap tagihan baru terikat ke versi koneksi saat diterbitkan.
-4. Setiap charge menyertakan `X-Append-Notification` ke `https://vlfnwihjduzbfugyemjx.supabase.co/functions/v1/qris-invoice/notification`. Periksa pengiriman ke URL ini pada riwayat notifikasi Midtrans. Alamat notifikasi merchant untuk aplikasi lain tetap berlaku.
-5. Uji tagihan dengan dua transaksi bernominal sama. Bayar salah satunya dan cek bahwa hanya struk terkait menjadi lunas. Biarkan yang lain kedaluwarsa untuk memeriksa pengembalian stok. Tutup dan buka kembali kasir untuk memeriksa pemulihan status.
+1. Akun parent doit.id harus diverifikasi dan fitur Platform diaktifkan oleh doit.id. Tanpa aktivasi ini, endpoint sub-merchant mengembalikan `platform_disabled`. Buat aplikasi sandbox di portal Developer dan siapkan API key `pb_test_…` serta signing secret webhook.
+2. Simpan `DOIT_PLATFORM_TEST_API_KEY` dan `DOIT_WEBHOOK_SECRET` di **Supabase Dashboard → Edge Functions → Secrets**. Jangan commit atau kirim nilainya lewat chat.
+3. Atur webhook aplikasi parent di portal doit.id ke `https://vlfnwihjduzbfugyemjx.supabase.co/functions/v1/qris-invoice/doit/notification`.
+4. Jalankan dari `releases/production`: tinjau migrasi dengan `supabase db push --remote=vlfnwihjduzbfugyemjx --dry-run --skip-vault --workdir .`, terapkan dengan `--yes`, lalu deploy `supabase functions deploy qris-invoice --remote=vlfnwihjduzbfugyemjx --workdir . --use-api --yes`.
+5. Buat satu merchant sandbox dari WarungPintar, tagih dua transaksi bernominal sama, simulasikan lunas hanya pada satu tagihan, dan pastikan struk yang cocok saja berubah menjadi lunas. Ulangi dengan kasir ditutup untuk memeriksa rekonsiliasi saat kasir dibuka lagi.
 
-Webhook mencatat status server meskipun kasir ditutup. Saat aplikasi daring dan data toko terbuka, aplikasi mencocokkan ledger dengan penjualan terenkripsi. Jika webhook terlambat, backend juga memeriksa status langsung ke Midtrans. Gangguan jaringan membiarkan tagihan tertunda.
+Sandbox memakai satu API key parent, header `for-sub-merchant`, dan settlement tidak berjalan. QR dapat diperbarui selama masa invoice, sedangkan invoice yang kedaluwarsa tetap diperiksa karena provider bisa mengonfirmasi pembayaran terlambat. Detail API ada di [dokumentasi doit.id](https://doit.id/docs/) dan [halaman Platform](https://doit.id/platform/).
 
-Referensi integrasi tersedia dalam [panduan QRIS Midtrans](https://docs.midtrans.com/docs/gopay-qris-pos-integration) dan [panduan notifikasi](https://docs.midtrans.com/docs/https-notification-webhooks).
+Integrasi Midtrans lama masih tersedia untuk tagihan yang dibuat sebelumnya. Tagihan baru dari kasir memakai doit.id sandbox selama konfigurasi Platform sandbox tersedia.

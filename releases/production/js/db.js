@@ -305,10 +305,10 @@ export async function transitionQrisSale(id, status, verifiedBy = '', invoice = 
         throw new Error('Transaksi QRIS tidak lagi menunggu konfirmasi.');
       }
       if (sale.qrisProvider || invoice) {
-        const expected = status === 'berhasil' ? 'paid' : 'closed';
-        if (sale.qrisProvider !== 'midtrans' || invoice?.state !== expected || invoice.saleId !== id ||
+        const expected = status === 'berhasil' ? 'paid' : sale.qrisProvider === 'midtrans' ? 'closed' : null;
+        if (!['midtrans', 'doit'].includes(sale.qrisProvider) || invoice?.state !== expected || invoice.saleId !== id ||
             invoice.amount !== saleTotal(sale) || !Number.isFinite(Date.parse(invoice.resolvedAt))) {
-          throw new Error('Perubahan status memerlukan konfirmasi Midtrans untuk tagihan ini.');
+          throw new Error('Perubahan status memerlukan konfirmasi penyedia pembayaran untuk tagihan ini.');
         }
       }
       updated = { ...sale, statusPembayaran: status };
