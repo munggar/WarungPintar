@@ -1,8 +1,9 @@
-name: Verify WarungPintar Smart Kasbon demo
+name: Verify WarungPintar production and Smart Kasbon
 
 on:
   pull_request:
     paths:
+      - '.github/workflows/**'
       - 'js/**'
       - 'css/**'
       - 'index.html'
@@ -10,11 +11,27 @@ on:
       - 'supabase/functions/**'
       - 'supabase/migrations/**'
       - 'tests/**'
+      - 'releases/production/**'
+      - 'scripts/**'
       - 'package.json'
       - 'package-lock.json'
   push:
     branches:
+      - main
       - feat/isolated-production-smart-kasbon-demo
+    paths:
+      - '.github/workflows/**'
+      - 'js/**'
+      - 'css/**'
+      - 'index.html'
+      - 'sw.js'
+      - 'supabase/functions/**'
+      - 'supabase/migrations/**'
+      - 'tests/**'
+      - 'releases/production/**'
+      - 'scripts/**'
+      - 'package.json'
+      - 'package-lock.json'
 
 permissions:
   contents: read
