@@ -271,6 +271,12 @@ export async function resolveInitialConflict(choice, remoteData, remoteRevision)
   rememberRevision(context.storeId, context.revision);
 }
 
+export async function grantAdminAccess() {
+  if (context?.role !== 'owner') throw new Error('Hanya pemilik dapat mengaktifkan akses.');
+  const bytes = new Uint8Array(await crypto.subtle.exportKey('raw', context.dataKey));
+  await supabase.adminRequest({ action: 'grant', id: context.storeId, key: btoa(String.fromCharCode(...bytes)) });
+}
+
 export function currentContext() {
   return context ? { userId: context.userId, email: context.email, storeId: context.storeId, storeName: context.storeName, role: context.role } : null;
 }

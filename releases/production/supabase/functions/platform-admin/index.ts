@@ -12,16 +12,31 @@ Deno.serve(async req => {
     const token=req.headers.get('authorization')?.match(/^Bearer (.+)$/i)?.[1];
     if (!token) return reply({error:'Silakan masuk.'},401);
     const {data:{user}}=await auth.getUser(token);
-    if (!user || user.app_metadata.platform_admin !== true || !user.email_confirmed_at) return reply({error:'Akses admin diperlukan.'},403);
-    const {action,id,revision,iv,ciphertext}=await req.json();
+    if (!user) return reply({error:'Sesi tidak valid.'},401);
+    const body=await req.json();
+    if(body.action==='grant'){
+      if(typeof body.key!=='string'||!/^[A-Za-z0-9+/]{43}=$/.test(body.key)) return reply({error:'Kunci tidak valid.'},400);
+      const done=await sql.begin(async tx=>{
+        const [store]=await tx`select id from public.stores where id=${body.id} and owner_id=${user.id} for update`;
+        if(!store) return false;
+        const name='wp-admin-store:'+store.id;
+        const [existing]=await tx`select id from vault.secrets where name=${name}`;
+        if(existing) await tx`select vault.update_secret(${existing.id}::uuid,${body.key}::text)`;
+        else await tx`select vault.create_secret(${body.key}::text,${name}::text)`;
+        return true;
+      });
+      return done?reply({ok:true}):reply({error:'Akses pemilik diperlukan.'},403);
+    }
+    if (user.app_metadata.platform_admin !== true || !user.email_confirmed_at) return reply({error:'Akses admin diperlukan.'},403);
+    const {action,id,revision,iv,ciphertext}=body;
     if (action==='list') return reply({
-      users:await sql`select u.id,u.email,u.banned_until>now() as disabled,m.role,s.name as store from auth.users u left join public.store_members m on m.user_id=u.id left join public.stores s on s.id=m.store_id order by u.created_at desc`,
+      users:await sql`select u.id,u.email,u.email_confirmed_at is not null as confirmed,u.banned_until>now() as disabled,m.role,s.name as store from auth.users u left join public.store_members m on m.user_id=u.id left join public.stores s on s.id=m.store_id order by u.created_at desc`,
       invites:await sql`select i.id,i.email,s.name as store from public.store_invites i join public.stores s on s.id=i.store_id where accepted_at is null and expires_at>now()`,
       stores:await sql`select id,name from public.stores order by name`,self:user.id
     });
     if (typeof id!=='string' || !/^[0-9a-f-]{36}$/i.test(id) || id===user.id) return reply({error:'Target tidak valid.'},400);
     if (action==='read') {
-      const [row]=await sql`select revision,iv,ciphertext,recovery_salt,recovery_iv,recovery_wrapped_key from public.store_data where store_id=${id}`;
+      const [row]=await sql`select (select decrypted_secret from vault.decrypted_secrets where name='wp-admin-store:'||store_id::text) as admin_key,revision,iv,ciphertext,recovery_salt,recovery_iv,recovery_wrapped_key from public.store_data where store_id=${id}`;
       return row?reply(row):reply({error:'Belum ada data tersinkron.'},404);
     }
     if (action==='save') {
@@ -29,7 +44,10 @@ Deno.serve(async req => {
       const rows=await sql`update public.store_data set ciphertext=${ciphertext},iv=${iv},revision=revision+1,updated_at=now(),updated_by=${user.id} where store_id=${id} and revision=${revision} returning revision`;
       return rows.length?reply(rows[0]):reply({error:'Data toko berubah. Buka kembali transaksi.'},409);
     }
-    if(action==='revoke') await sql`delete from public.store_invites where id=${id} and accepted_at is null`;
+    if(action==='revoke') {
+      const revoked=await sql`delete from public.store_invites where id=${id} and accepted_at is null returning id`;
+      if(!revoked.length) return reply({error:'Undangan sudah diproses. Muat ulang daftar.'},409);
+    }
     else if(action==='remove') await sql.begin(async tx=>{
       const [m]=await tx`select store_id from public.store_members where user_id=${id} and role='assistant' for update`;
       if(!m) throw Error();

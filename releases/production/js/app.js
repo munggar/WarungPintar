@@ -224,6 +224,11 @@ async function completeOffline(password, recoveryCode = '') {
   await activateAccount(account);
 }
 
+async function enterAdmin() {
+  S.adminSession = true;
+  await showAdmin();
+}
+
 async function submitAuth(form) {
   const values = Object.fromEntries(new FormData(form).entries());
   const email = String(values.email || '').trim().toLowerCase();
@@ -240,7 +245,7 @@ async function submitAuth(form) {
   try {
     if (S.authFlow?.invite || S.authFlow?.passwordRecovery) {
       const updated = await supabase.updatePassword(password);
-      if (updated?.app_metadata?.platform_admin === true) { S.authFlow = null; return await showAdmin(); }
+      if (updated?.app_metadata?.platform_admin === true) { S.authFlow = null; return await enterAdmin(); }
       S.authFlow = null;
       return await completeLogin(password, recovery);
     }
@@ -258,7 +263,7 @@ async function submitAuth(form) {
       return;
     } else {
       const session = await supabase.login(email, password);
-      if (session.user?.app_metadata?.platform_admin === true) return await showAdmin();
+      if (session.user?.app_metadata?.platform_admin === true) return await enterAdmin();
     }
     S.authNeedsConfirmation = false;
     const newRegistration = supabase.isNewRegistration(email);
@@ -421,7 +426,7 @@ function render() {
   window.scrollTo(0, 0);
 }
 async function refresh() { await load(); render(); }
-window.addEventListener('hashchange', render);
+window.addEventListener('hashchange', () => { if (!S.adminSession) render(); });
 
 /* ============ Beranda ============ */
 function vBeranda() {
@@ -1324,7 +1329,7 @@ function vPengaturan() {
       <label class="field"><span>Perkiraan waktu pengiriman barang (hari)</span><input id="s-lead" type="number" min="1" max="14" value="${esc(S.cfg.leadDays || 2)}"><small>Digunakan untuk memperkirakan kebutuhan pengisian stok.</small></label>
       <button class="btn primary" data-act="saveprofile">Simpan profil</button>` : '<p class="muted">Pemilik mengelola profil toko, laporan dan akses anggota.</p>'}</section>
   <section class="card"><h2>Rekening transfer</h2><p class="muted small">Informasi rekening ini ditampilkan kepada kasir dan pelanggan saat metode transfer dipilih. Pembayaran tetap perlu diperiksa secara manual.</p>${transferAccountDetails()}</section>
-  ${OWNER() ? `<section class="card"><h2>QRIS toko</h2><p class="muted small">Unggah kode QRIS statis milik toko. Berkas utama disimpan secara privat di Supabase Storage, sedangkan salinan offline disimpan dalam penyimpanan toko terenkripsi. Pembayaran tidak diverifikasi secara otomatis.</p>
+  ${OWNER() ? `<section class="card"><h2>Akses transaksi oleh admin</h2><p>Izinkan admin WarungPintar membaca dan memperbarui transaksi toko ini meski Anda sedang keluar.</p><button class="btn" data-act="grant-admin">Aktifkan akses admin</button></section><section class="card"><h2>QRIS toko</h2><p class="muted small">Unggah kode QRIS statis milik toko. Berkas utama disimpan secara privat di Supabase Storage, sedangkan salinan offline disimpan dalam penyimpanan toko terenkripsi. Pembayaran tidak diverifikasi secara otomatis.</p>
     ${S.qrisStorageError ? `<p class="err">Penyimpanan QRIS belum tersedia: ${esc(S.qrisStorageError)}. Pastikan migrasi penyimpanan QRIS telah dijalankan dan koneksi Supabase tersedia.</p>` : ''}
     <p class="qris-state">${S.cfg.qrisImage ? '<span class="chip ok">QRIS tersedia</span>' : '<span class="chip warn">Belum dikonfigurasi</span>'}</p>
     ${S.cfg.qrisImage ? `<img class="qris-preview" src="${esc(S.cfg.qrisImage)}" alt="Pratinjau QRIS toko"><div class="row wrap"><label class="btn">Ganti gambar<input id="qris-file" type="file" accept="image/png,image/jpeg,.png,.jpg,.jpeg" hidden></label><button class="btn danger" data-act="delete-qris">Hapus QRIS</button></div>` : `<label class="btn">Pilih gambar QRIS<input id="qris-file" type="file" accept="image/png,image/jpeg,.png,.jpg,.jpeg" hidden></label>`}
@@ -1343,6 +1348,11 @@ function vPengaturan() {
 
 /* ============ Aksi ============ */
 const A = {
+  'grant-admin': async () => {
+    if (!OWNER() || !await confirmModal('Izinkan admin mengakses transaksi toko?', 'Aktifkan akses', 'Kunci akses toko akan disimpan di Supabase Vault.')) return;
+    await cloud.grantAdminAccess();
+    toast('Akses transaksi admin sudah aktif.');
+  },
   add: (d) => addToCart(d.id),
   inc: (d) => addToCart(d.id),
   dec: (d) => { const c = S.cart.find((x) => x.id === d.id); if (!c) return; if (--c.qty <= 0) S.cart = S.cart.filter((x) => x !== c); renderCart(); },
@@ -1730,7 +1740,7 @@ async function init() {
       S.authFlow = { invite: authState.invite, passwordRecovery: authState.passwordRecovery, email: authState.user.email };
       renderAuth(authState.invite ? 'Anda diundang untuk bergabung ke toko. Buat kata sandi dan masukkan kunci pemulihan yang diberikan oleh pemilik.' : 'Buat kata sandi baru. Kunci pemulihan diperlukan untuk membuka data terenkripsi.');
     } else if (authState?.user?.app_metadata?.platform_admin === true) {
-      await showAdmin();
+      await enterAdmin();
     } else if (authState?.user) {
       S.authEmail = authState.user.email || '';
       try {
