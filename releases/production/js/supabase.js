@@ -132,12 +132,19 @@ export async function register(email, password, storeName) {
 }
 
 export function isNewRegistration(email) {
-  const registeredEmail = localStorage.getItem(NEW_REGISTRATION_KEY);
-  return registeredEmail === email.trim().toLowerCase();
+  return pendingRegistrationEmail() === email.trim().toLowerCase();
 }
 
 export function clearNewRegistration(email) {
   if (isNewRegistration(email)) localStorage.removeItem(NEW_REGISTRATION_KEY);
+}
+
+export function pendingRegistrationEmail() {
+  try {
+    return String(localStorage.getItem(NEW_REGISTRATION_KEY) || '').trim().toLowerCase();
+  } catch {
+    return '';
+  }
 }
 
 export async function login(email, password) {
@@ -146,6 +153,20 @@ export async function login(email, password) {
     body: JSON.stringify({ email, password }),
   }, false);
   saveSession(result);
+  return result;
+}
+
+export async function resendConfirmation(email) {
+  const normalizedEmail = String(email || '').trim().toLowerCase();
+  if (!normalizedEmail) throw new Error('Masukkan alamat email akun terlebih dahulu.');
+  const { result } = await request('/auth/v1/resend', {
+    method: 'POST',
+    body: JSON.stringify({
+      type: 'signup',
+      email: normalizedEmail,
+      options: { emailRedirectTo: location.origin + location.pathname },
+    }),
+  }, false);
   return result;
 }
 
@@ -174,7 +195,7 @@ export async function restoreSession() {
     if (type === 'signup') {
       saveSession(null);
       history.replaceState(null, '', location.pathname + location.search);
-      return null;
+      return { emailConfirmed: true, email: pendingRegistrationEmail() };
     }
     current = {
       access_token: callback.get('access_token'),

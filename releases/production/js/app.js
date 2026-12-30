@@ -42,7 +42,7 @@ function withLoading(task, message = 'Memproses permintaan...', { showLoader = t
 
 const S = {
   products: [], sales: [], purchases: [], expenses: [], customers: [], debts: [], payments: [], withdrawals: [],
-  cfg: {}, role: 'owner', account: null, authMode: 'login', authFlow: null, authMessage: '', authEmail: '',
+  cfg: {}, role: 'owner', account: null, authMode: 'login', authFlow: null, authMessage: '', authEmail: '', authNeedsConfirmation: false,
   cart: [], q: '', metode: 'tunai', terima: '', custId: '', jt: '', checkoutInProgress: false,
   processingDebtIds: new Set(),
   qrisPreview: '', qrisFile: null, qrisStorageError: '',
@@ -107,6 +107,9 @@ function renderAuth(message = S.authMessage) {
   const reset = Boolean(S.authFlow?.passwordRecovery);
   const formTitle = invited ? 'Buat kata sandi asisten' : reset ? 'Kata sandi baru' : S.authMode === 'register' ? 'Buat akun pemilik' : 'Masuk ke toko';
   const recovery = `<label class="field"><span>Kunci pemulihan (opsional)</span><input name="recovery" autocomplete="off" placeholder="Diperlukan setelah kata sandi diubah atau saat asisten membuka data"><small>Pemilik membagikan kunci pemulihan kepada asisten melalui saluran terpisah yang aman.</small></label>`;
+  const confirmationNotice = !invited && !reset && S.authMode === 'login' && S.authNeedsConfirmation
+    ? `<div class="auth-confirmation-notice"><p><strong>Belum menerima email?</strong> Periksa folder Spam atau Promosi. Anda dapat meminta Supabase mengirim ulang tautan konfirmasi.</p><button class="btn" type="button" data-act="resend-confirmation">Kirim ulang email konfirmasi</button></div>`
+    : '';
   $('#view').innerHTML = `<section class="card auth-card">
     <h2>${formTitle}</h2>
     <p class="muted">${esc(message || 'Data bisnis dienkripsi sebelum disinkronkan ke server.')}</p>
@@ -119,6 +122,7 @@ function renderAuth(message = S.authMessage) {
       <button class="btn primary big" type="submit">${invited || reset ? 'Simpan kata sandi dan buka data' : S.authMode === 'register' ? 'Daftar' : 'Masuk'}</button>
       ${cloud.hasOfflineAccount() && !invited && !reset && S.authMode === 'login' ? '<button class="btn big" type="button" data-act="offline-unlock">Buka data secara offline</button>' : ''}
     </form>
+    ${confirmationNotice}
     ${!invited && !reset ? `<div class="row wrap auth-actions">${S.authMode === 'register' ? '<button class="btn ghost" data-act="auth-mode" data-mode="login">Sudah memiliki akun? Masuk</button>' : '<button class="btn ghost" data-act="auth-mode" data-mode="register">Daftarkan akun pemilik</button><button class="btn ghost" data-act="forgot">Lupa kata sandi?</button>'}</div>` : ''}
     <p class="muted small auth-security">Sesi dan kunci pembuka data disimpan di perangkat ini agar Anda tidak perlu masuk kembali setiap kali membuka aplikasi. Hindari perangkat bersama. Tombol Keluar menghapus sesi tersimpan. Kunci pemulihan tidak disimpan di server.</p>
   </section>`;
@@ -240,19 +244,30 @@ async function submitAuth(form) {
     }
     if (S.authMode === 'register') {
       const result = await supabase.register(email, password, String(values.storeName || '').trim());
-      if (!result?.access_token) {
+      const emailConfirmed = Boolean(result?.user?.email_confirmed_at || result?.user?.confirmed_at);
+      if (!result?.access_token || !emailConfirmed) {
+        if (result?.access_token) supabase.clearSession();
         S.authMode = 'login';
-        return renderAuth('Periksa email untuk mengonfirmasi pendaftaran, lalu masuk dengan kata sandi Anda. Jika sudah memiliki akun, gunakan Masuk atau Lupa kata sandi.');
+        S.authNeedsConfirmation = true;
+        return renderAuth('Pendaftaran berhasil diproses. Konfirmasi alamat email terlebih dahulu melalui tautan yang kami kirim. Setelah dikonfirmasi, kembali ke halaman ini dan masuk dengan email serta kata sandi Anda. Periksa folder Spam atau Promosi jika pesan belum terlihat.');
       }
+      S.authNeedsConfirmation = false;
       await completeLogin(password, recovery, { startEmpty: true, registeredEmail: email });
       return;
     } else {
       await supabase.login(email, password);
     }
+    S.authNeedsConfirmation = false;
     const newRegistration = supabase.isNewRegistration(email);
     await completeLogin(password, recovery, { startEmpty: newRegistration, registeredEmail: newRegistration ? email : '' });
   } catch (error) {
     console.error(error);
+    if (/email_not_confirmed|email belum dikonfirmasi/i.test(error?.message || '')) {
+      S.authMode = 'login';
+      S.authNeedsConfirmation = true;
+      return renderAuth('Email belum dikonfirmasi. Anda harus membuka tautan konfirmasi sebelum dapat masuk. Periksa Inbox, Spam, atau Promosi, lalu gunakan tombol kirim ulang di bawah bila diperlukan.');
+    }
+    S.authNeedsConfirmation = false;
     renderAuth('');
     toast(error.message, 'err');
   }
@@ -1492,7 +1507,15 @@ const A = {
     await setCfg('leadDays', Math.min(14, Math.max(1, Number($('#s-lead').value) || 2)));
     toast('Profil disimpan.'); render();
   },
-  'auth-mode': (d) => { S.authMode = d.mode; S.authMessage = ''; renderAuth(); },
+  'auth-mode': (d) => { S.authMode = d.mode; S.authMessage = ''; S.authNeedsConfirmation = false; renderAuth(); },
+  'resend-confirmation': async () => {
+    const emailInput = $('#auth-form')?.elements.email;
+    const email = String(emailInput?.value || S.authEmail || '').trim().toLowerCase();
+    if (!email) return toast('Masukkan email akun terlebih dahulu.', 'err');
+    S.authEmail = email;
+    await supabase.resendConfirmation(email);
+    toast('Permintaan kirim ulang diproses. Jika akun terdaftar dan belum dikonfirmasi, periksa Inbox, Spam, dan Promosi.', 'ok');
+  },
   'offline-unlock': async () => {
     const password = $('#auth-form').elements.password.value;
     const recovery = $('#auth-form').elements.recovery.value.trim();
@@ -1696,7 +1719,11 @@ async function init() {
   try {
     if (navigator.storage?.persist) await navigator.storage.persist();
     const authState = await supabase.restoreSession();
-    if (authState?.invite || authState?.passwordRecovery) {
+    if (authState?.emailConfirmed) {
+      S.authEmail = authState.email || supabase.pendingRegistrationEmail() || '';
+      S.authNeedsConfirmation = false;
+      renderAuth('Email berhasil dikonfirmasi. Sekarang masuk menggunakan email dan kata sandi yang Anda daftarkan.');
+    } else if (authState?.invite || authState?.passwordRecovery) {
       S.authFlow = { invite: authState.invite, passwordRecovery: authState.passwordRecovery, email: authState.user.email };
       renderAuth(authState.invite ? 'Anda diundang untuk bergabung ke toko. Buat kata sandi dan masukkan kunci pemulihan yang diberikan oleh pemilik.' : 'Buat kata sandi baru. Kunci pemulihan diperlukan untuk membuka data terenkripsi.');
     } else if (authState?.user) {

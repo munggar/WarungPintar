@@ -108,6 +108,13 @@ main { width: min(100%, 720px); margin: 0 auto; padding: 14px 14px 24px; display
 .auth-card > .muted { margin-bottom: 12px; }
 .auth-actions { margin-top: 12px; }
 .auth-security { margin-top: 16px; }
+.auth-confirmation-notice {
+  display: grid; gap: 10px; margin-top: 14px; padding: 14px;
+  border: 1px solid var(--garis); border-left: 4px solid var(--biru);
+  border-radius: var(--r); background: #f2f5ff; color: var(--tinta);
+}
+.auth-confirmation-notice p { margin: 0; font-size: .92rem; }
+.auth-confirmation-notice .btn { width: 100%; }
 .recovery-code { margin: 16px 0; padding: 14px; border: 2px dashed var(--biru); border-radius: var(--r); background: #f2f5ff; font: 700 1.05rem/1.5 ui-monospace, Consolas, monospace; overflow-wrap: anywhere; text-align: center; }
 
 /* Chip */
