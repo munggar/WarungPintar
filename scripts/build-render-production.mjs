@@ -102,6 +102,17 @@ export async function verifyProductionOutput(outputDir) {
   if (!buildId || !/<meta name="wp-environment" content="production">/i.test(indexHtml)) {
     fail('Artefak tidak memiliki marker environment/build production yang valid.');
   }
+  const appScriptTag = indexHtml.match(/<script\b[^>]*>/gi)?.find((tag) =>
+    /\bsrc=["'](?:\.\/)?js\/app\.js(?:\?[^"']*)?["']/i.test(tag));
+  if (!appScriptTag || !/\btype=["']module["']/i.test(appScriptTag)) {
+    fail('index.html production harus memuat js/app.js sebagai ES module.');
+  }
+  for (const elementId of ['toko', 'judul', 'view', 'nav', 'dlg', 'toast']) {
+    if (!indexHtml.includes('id="' + elementId + '"')
+      && !indexHtml.includes("id='" + elementId + "'")) {
+      fail('HTML shell production tidak memiliki elemen #' + elementId + ' yang dibutuhkan aplikasi.');
+    }
+  }
   const serviceWorker = await readFile(path.join(outputDir, 'sw.js'), 'utf8');
   if (!serviceWorker.includes('warungpintar-production-' + buildId) || !serviceWorker.includes("'./js/barcode-scanner.js'")) {
     fail('Cache service worker tidak terisolasi untuk build production.');

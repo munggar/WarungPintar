@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {
@@ -47,6 +47,19 @@ test('production output is built atomically, verified and reused only when ident
   assert.match(html, /rel="preload"[^>]+as="image"/);
   assert.match(html, /rel="modulepreload"[^>]+js\/app\.js/);
   assert.match(html, /id="app-loading"/);
+  assert.match(html, /<script type="module" src="js\/app\.js\?v=[a-f0-9]{12}"><\/script>/);
+  for (const elementId of ['toko', 'judul', 'view', 'nav', 'dlg', 'toast']) {
+    assert.ok(html.includes('id="' + elementId + '"'), 'production shell must include #' + elementId);
+  }
+  const brokenLegacyShell = '<!doctype html><html><head><script src="js/app.js?v=legacy"></script></head><body><div id="app"></div></body></html>';
+  await writeFile(path.join(output, 'index.html'), brokenLegacyShell);
+  await assert.rejects(verifyProductionOutput(output), /index.html production harus memuat js\/app\.js sebagai ES module/);
+  await writeFile(path.join(output, 'index.html'), html);
+  assert.deepEqual(await verifyProductionOutput(output), {
+    environment: 'production',
+    projectRef: 'vlfnwihjduzbfugyemjx',
+    buildId: first.buildId,
+  });
   assert.match(await readFile(path.join(output, 'css', 'style.css'), 'utf8'), /@keyframes boot-spin/);
   assert.match(html, /rel="preload"[^>]+as="image"/);
   assert.match(html, /rel="modulepreload"[^>]+js\/app\.js/);
