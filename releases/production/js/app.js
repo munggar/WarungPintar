@@ -45,7 +45,7 @@ const S = {
   cfg: {}, role: 'owner', account: null, authMode: 'login', authFlow: null, authMessage: '', authEmail: '', authNeedsConfirmation: false,
   cart: [], q: '', metode: 'tunai', terima: '', custId: '', jt: '', checkoutInProgress: false,
   processingDebtIds: new Set(),
-  receipt: null, doitMerchant: undefined,
+  receipt: null, doitMerchant: undefined, doitRegistrationPromise: null, doitSetupError: '',
   recentSalesLimit: 20,
   rep: { preset: 'bulan', from: L.ymd(new Date()), to: L.ymd(new Date()) }, showLunas: false,
 };
@@ -148,11 +148,16 @@ async function chooseDataSource(local, remote) {
 }
 
 async function activateAccount(account, { syncRemote = false, rememberDevice = true } = {}) {
-  if (S.account?.storeId !== account.storeId) S.doitMerchant = undefined;
+  if (S.account?.storeId !== account.storeId) {
+    S.doitMerchant = undefined;
+    S.doitRegistrationPromise = null;
+    S.doitSetupError = '';
+  }
   S.account = account;
   S.authMode = 'login';
   S.authFlow = null;
   await load();
+  if (OWNER() && navigator.onLine) void ensureDoitMerchant(account);
   if (syncRemote && navigator.onLine && (S.cfg.qrisImage || S.sales.some(s => s.metode === 'qris' && !s.qrisProvider && s.statusPembayaran === 'menunggu_konfirmasi'))) {
     try {
       await syncQrisCache();
@@ -592,12 +597,10 @@ async function checkout() {
     if (S.metode === 'qris') {
       if (!navigator.onLine || total <= 0) throw new Error('Tagihan QRIS memerlukan koneksi internet dan nominal positif.');
       const account = S.account;
-      if (S.doitMerchant === undefined) {
-        S.doitMerchant = (await supabase.doitMerchant('doit-status', account.storeId)).merchant;
-      }
+      await ensureDoitMerchant(account);
       if (S.doitMerchant) sale.qrisProvider = 'doit';
       else if ((await supabase.merchantConnection(account.storeId)).configured) sale.qrisProvider = 'midtrans';
-      else throw new Error('Pemilik toko perlu membuka Pengaturan lalu memilih “Daftarkan merchant sandbox doit.id” sebelum membuat tagihan QRIS.');
+      else throw new Error(S.doitSetupError || 'Merchant sandbox doit.id belum terdaftar. Pendaftaran akan dicoba otomatis saat akun toko aktif.');
       const cart = JSON.stringify(S.cart);
       const key = JSON.stringify([account.storeId, sale.qrisProvider, items]);
       if (S.qrisAttempt?.key !== key) S.qrisAttempt = { key, id: crypto.randomUUID() };
@@ -738,7 +741,10 @@ setInterval(() => {
   if (!document.hidden && sale && visibleInvoice(sale.id)) void checkQrisInvoice(sale);
 }, 8000);
 setInterval(reconcilePendingQris, 45000);
-addEventListener('online', reconcilePendingQris);
+addEventListener('online', () => {
+  if (S.account && OWNER()) void ensureDoitMerchant(S.account);
+  void reconcilePendingQris();
+});
 document.addEventListener('visibilitychange', reconcilePendingQris);
 function showReceipt(sale, image, hostedUrl) {
   const cust = S.customers.find((c) => c.id === sale.customerId);
@@ -1420,6 +1426,12 @@ async function showDoitStatus() {
   const label = $('#doit-status');
   if (!label || !OWNER()) return;
   const account = S.account;
+  const merchant = await ensureDoitMerchant(account);
+  if (S.account !== account || !label.isConnected) return;
+  if (!merchant) {
+    label.textContent = S.doitSetupError || 'Merchant sandbox akan didaftarkan otomatis saat layanan Platform tersedia.';
+    return;
+  }
   try {
     const result = await supabase.doitMerchant('doit-status', account.storeId);
     if (S.account !== account || !label.isConnected) return;
@@ -1429,17 +1441,40 @@ async function showDoitStatus() {
       link.hidden = !result.merchant?.onboardingUrl;
       if (result.merchant?.onboardingUrl) link.href = result.merchant.onboardingUrl;
     }
-    const button = $('[data-act="doit-onboard"]');
     if (result.merchant) {
       label.textContent = `Merchant sandbox terdaftar · status verifikasi: ${result.merchant.status}. Sandbox dapat dipakai untuk simulasi tanpa dana asli.`;
-      if (button) button.textContent = result.merchant.onboardingUrl ? 'Buka aktivasi merchant' : 'Periksa aktivasi merchant';
     } else {
-      label.textContent = 'Merchant sandbox belum terdaftar.';
-      if (button) button.textContent = 'Daftarkan merchant sandbox';
+      label.textContent = 'Pendaftaran merchant sandbox akan dicoba otomatis saat akun toko aktif.';
     }
   } catch (error) {
     if (S.account === account && label.isConnected) label.textContent = error.message || 'Status doit.id belum dapat diperiksa.';
   }
+}
+
+async function ensureDoitMerchant(account = S.account) {
+  if (!account || account.role === 'assistant' || !navigator.onLine || S.account !== account) return null;
+  if (S.doitMerchant) return S.doitMerchant;
+  if (S.doitRegistrationPromise) return S.doitRegistrationPromise;
+  const registration = supabase.doitMerchant('doit-onboard', account.storeId)
+    .then((result) => {
+      if (S.account === account) {
+        S.doitMerchant = result.merchant;
+        S.doitSetupError = '';
+      }
+      return result.merchant;
+    })
+    .catch((error) => {
+      if (S.account === account) {
+        S.doitMerchant = null;
+        S.doitSetupError = error.message || 'Merchant sandbox belum dapat didaftarkan otomatis.';
+      }
+      return null;
+    })
+    .finally(() => {
+      if (S.doitRegistrationPromise === registration) S.doitRegistrationPromise = null;
+    });
+  S.doitRegistrationPromise = registration;
+  return registration;
 }
 
 async function showMerchantStatus() {
@@ -1463,11 +1498,10 @@ function vPengaturan() {
       <button class="btn primary" data-act="saveprofile">Simpan profil</button>` : '<p class="muted">Pemilik mengelola profil toko, laporan dan akses anggota.</p>'}</section>
   <section class="card"><h2>Rekening transfer</h2><p class="muted small">Informasi rekening ini ditampilkan kepada kasir dan pelanggan saat metode transfer dipilih. Pembayaran tetap perlu diperiksa secara manual.</p>${transferAccountDetails()}</section>
   ${OWNER() ? `<section class="card"><h2>QRIS dinamis · doit.id</h2>
-    <p>Tagihan QRIS dibuat sesuai total belanja. Pembayaran sandbox disimulasikan dari portal doit.id dan status lunas masuk otomatis ke WarungPintar.</p>
+    <p>Merchant sandbox didaftarkan otomatis saat pemilik mengaktifkan akun toko. Tagihan QRIS mengikuti total belanja; pembayaran sandbox disimulasikan dari portal doit.id dan status lunas masuk otomatis ke WarungPintar.</p>
     <p class="muted small">Percobaan sandbox tidak memindahkan uang sungguhan. Untuk pembayaran asli, akun platform dan tiap merchant perlu menyelesaikan aktivasi produksi serta verifikasi rekening.</p>
     <p id="doit-status" role="status">Memeriksa merchant sandbox…</p>
-    <div class="row wrap"><button class="btn primary" data-act="doit-onboard">Daftarkan merchant sandbox</button>
-    <a id="doit-onboarding-link" class="btn" hidden target="_blank" rel="noopener noreferrer">Lengkapi verifikasi toko</a></div></section>
+    <div class="row wrap"><a id="doit-onboarding-link" class="btn" hidden target="_blank" rel="noopener noreferrer">Lengkapi verifikasi toko</a></div></section>
     <section class="card"><h2>Integrasi Midtrans lama</h2><p id="merchant-status" role="status">Memeriksa koneksi merchant lama…</p>
     <div class="row wrap"><button class="btn" data-act="connect-merchant">Hubungkan Midtrans lama</button>
     <a class="btn" href="https://dashboard.midtrans.com/" target="_blank" rel="noopener noreferrer">Buka dashboard Midtrans</a></div></section>
@@ -1679,7 +1713,8 @@ const A = {
     try {
       await cloud.disconnect();
     } finally {
-      S.account = null; S.authFlow = null; S.cart = []; S.qrisAttempt = null; S.doitMerchant = undefined;
+      S.account = null; S.authFlow = null; S.cart = []; S.qrisAttempt = null;
+      S.doitMerchant = undefined; S.doitRegistrationPromise = null; S.doitSetupError = '';
       for (const name of ['products', 'sales', 'purchases', 'expenses', 'customers', 'debts', 'payments', 'withdrawals']) S[name] = [];
       S.cfg = {}; S.receipt = null; S.recoveryCode = null;
       renderAuth('Anda sudah keluar. Data lokal tetap terenkripsi.');
@@ -1709,14 +1744,6 @@ const A = {
     $('#dlg').close();
     toast('Akses asisten dicabut.');
     await A['manage-assistants']();
-  },
-  'doit-onboard': async () => {
-    const result = await supabase.doitMerchant('doit-onboard', S.account.storeId);
-    S.doitMerchant = result.merchant;
-    await showDoitStatus();
-    toast(result.merchant?.onboardingUrl
-      ? 'Merchant sandbox terdaftar. Pemilik toko dapat melengkapi verifikasi lewat tautan yang muncul.'
-      : 'Merchant sandbox terdaftar. Sandbox siap dipakai untuk simulasi QRIS.');
   },
   'rotate-recovery': async () => {
     const code = await cloud.rotateRecoveryCode();
@@ -1757,7 +1784,7 @@ const A = {
 const OWNER_ONLY_ACTIONS = new Set([
   'addprod', 'editprod', 'delprod', 'addpurchase', 'addexp', 'addwd', 'delmoney',
   'manualdebt', 'csv', 'xlsx', 'print', 'saveprofile',
-  'connect-merchant', 'doit-onboard', 'delete-qris', 'transfer-account', 'delete-transfer-account', 'manage-assistants', 'remove-assistant',
+  'connect-merchant', 'delete-qris', 'transfer-account', 'delete-transfer-account', 'manage-assistants', 'remove-assistant',
   'rotate-recovery', 'backup', 'reset', 'clear-transactions',
 ]);
 
