@@ -432,3 +432,17 @@ dialog::backdrop { background: rgba(23,32,51,.55); }
   body.print-receipt dialog .row, body.print-receipt .receipt-actions, body.print-receipt .dialog-close { display: none; }
   @page { margin: 12mm; }
 }
+
+.admin-page { display:grid; gap:1rem; }
+.admin-member { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:start; gap:.5rem 1rem; padding:.9rem 0; border-top:1px solid var(--garis); }
+.admin-member[hidden] { display:none; }
+.admin-member strong,.admin-member small { display:block; overflow-wrap:anywhere; }
+.admin-member small { color:var(--abu); }
+.admin-member details { grid-column:1/-1; }
+.admin-page summary { cursor:pointer; padding:.65rem 0; color:var(--biru); font-weight:600; }
+.admin-category { border-top:1px solid var(--garis); margin-top:.6rem; }
+.admin-category details { padding-inline:1rem; }
+.admin-category dl { display:grid; grid-template-columns:minmax(5rem,1fr) minmax(0,2fr); gap:.45rem; overflow-wrap:anywhere; }
+.admin-category dd { margin:0; }
+.admin-category dt { color:var(--abu); }
+@media(max-width:480px){ .admin-category dl dl {display:block;} .admin-member {gap:.4rem;} }
