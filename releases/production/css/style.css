@@ -432,3 +432,14 @@ dialog::backdrop { background: rgba(23,32,51,.55); }
   body.print-receipt dialog .row, body.print-receipt .receipt-actions, body.print-receipt .dialog-close { display: none; }
   @page { margin: 12mm; }
 }
+
+.dynamic-qris { background: #171c19; color: #faf9f4; text-align: center; padding: clamp(1rem, 5vw, 2rem); border-radius: 1rem; }
+.dynamic-qris header { display: flex; align-items: center; justify-content: space-between; padding-bottom: .65rem; border-bottom: 1px solid #424942; color: #e7cb70; font-weight: 700; }
+.dynamic-qris header button { background: transparent; color: inherit; border: 0; font-size: 1.7rem; min-width: 44px; min-height: 44px; cursor: pointer; }
+.dynamic-qris h2 { font-size: 1.1rem; margin: 1.3rem 0 1rem; color: inherit; }
+.dynamic-qris img { display: block; width: min(100%, 280px); height: auto; margin: 0 auto 1rem; border-radius: .45rem; image-rendering: pixelated; }
+.dynamic-qris strong { display: block; font-size: clamp(1.8rem, 8vw, 2.7rem); line-height: 1.2; }
+.dynamic-qris p, .dynamic-qris footer { color: #e0e4dd; }
+.dynamic-qris .btn { background: #f1d774; color: #252315; }
+.dynamic-qris footer { margin-top: 1.2rem; font-size: .9rem; }
+.dynamic-qris [hidden] { display: none; }

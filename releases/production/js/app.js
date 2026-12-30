@@ -176,9 +176,16 @@ async function activateAccount(account, { syncRemote = false, rememberDevice = t
   cloud.onRemoteChange(async () => {
     if (!S.account) return;
     await load();
+    const receipt = S.receipt;
+    if (receipt && visibleInvoice(receipt.id)) {
+      const latest = S.sales.find(sale => sale.id === receipt.id);
+      if (!latest) $('#dlg').close();
+      else if (latest.statusPembayaran !== 'menunggu_konfirmasi') showReceipt(latest);
+    }
     if (!S.checkoutInProgress && !document.activeElement?.matches('input, textarea, select')) render();
   });
   cloud.startAutoSync();
+  void reconcilePendingQris();
   render();
   if (rememberDevice) {
     try {
@@ -512,24 +519,8 @@ function renderCart() {
     ${S.metode === 'kasbon' ? `<label class="field"><span>Pelanggan</span><select id="custsel"><option value="">Pilih pelanggan</option>${custOpts.map(([v, l]) => `<option value="${esc(v)}"${v === S.custId ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></label>
       <button class="btn small" data-act="newcust">Tambah pelanggan baru</button>
       <label class="field"><span>Tanggal jatuh tempo</span><input id="jt" type="date" value="${esc(S.jt)}"></label>` : ''}
-    ${S.metode === 'qris' ? (() => {
-      const qrisImage = S.qrisPreview || S.cfg.qrisImage;
-      if (OWNER()) {
-        return `${qrisImage ? `<img class="qris-preview" src="${esc(qrisImage)}" alt="${S.qrisPreview ? 'Pratinjau QRIS baru' : 'QRIS toko'}">` : ''}
-        <div class="row wrap">${S.qrisPreview
-          ? '<button class="btn primary small" data-act="save-qris">Simpan QRIS</button><button class="btn ghost small" data-act="cancel-qris-preview">Batal</button>'
-          : `<label class="btn small">${S.cfg.qrisImage ? 'Ganti gambar QRIS' : 'Tambah gambar QRIS'}<input id="qris-file-cart" type="file" accept="image/png,image/jpeg,.png,.jpg,.jpeg" hidden></label>`}</div>
-        <p class="muted small">${S.qrisPreview
-          ? 'Pratinjau QRIS baru. Simpan QRIS terlebih dahulu sebelum menyimpan transaksi.'
-          : S.cfg.qrisImage
-            ? 'Pelanggan dapat membayar dengan QRIS statis setelah transaksi disimpan. Kasir perlu memverifikasi pembayaran secara manual.'
-            : 'QRIS belum tersedia. Tambahkan dan simpan gambar QRIS melalui bagian ini.'}</p>`;
-      }
-      return S.cfg.qrisImage
-        ? `<img class="qris-preview" src="${esc(S.cfg.qrisImage)}" alt="QRIS toko"><p class="muted small">Pelanggan dapat membayar dengan QRIS statis setelah transaksi disimpan. Kasir perlu memverifikasi pembayaran secara manual.</p>`
-        : '<p class="err">QRIS belum tersedia. Silakan hubungi pemilik usaha untuk menambahkan QRIS terlebih dahulu.</p>';
-    })() : ''}
-    <button class="btn primary big" data-act="checkout" ${S.cart.length && !S.checkoutInProgress && (S.metode !== 'qris' || (S.cfg.qrisImage && !S.qrisPreview)) ? '' : 'disabled'}>${S.checkoutInProgress ? 'Menyimpan transaksi…' : 'Simpan transaksi'}</button>
+    ${S.metode === 'qris' ? `<p class="muted small">${navigator.onLine ? 'Nominal terisi otomatis saat QR dipindai. Pembayaran dikonfirmasi oleh Midtrans.' : 'Hubungkan ke internet untuk membuat tagihan QRIS.'}</p>` : ''}
+    <button class="btn primary big" data-act="checkout" ${S.cart.length && !S.checkoutInProgress && (S.metode !== 'qris' || navigator.onLine) ? '' : 'disabled'}>${S.checkoutInProgress ? 'Memproses transaksi…' : S.metode === 'qris' ? 'Buat tagihan QRIS' : 'Simpan transaksi'}</button>
     ${S.cart.length ? '<button class="btn ghost small" data-act="clearcart">Kosongkan keranjang</button>' : ''}`;
   const received = $('#terima');
   if (received) bindRupiahInput(received, (value) => {
@@ -564,16 +555,6 @@ async function checkout() {
       if (!p) throw new Error('Produk pada keranjang tidak ditemukan. Muat ulang daftar produk, lalu coba kembali.');
       return { productId: p.id, nama: p.nama, qty: c.qty, hargaJual: p.hargaJual, hargaBeliSaatItu: p.hargaBeli };
     });
-    if (S.metode === 'qris' && S.qrisPreview) return toast('Simpan gambar QRIS baru sebelum membuat transaksi.', 'err');
-    if (S.metode === 'qris' && !S.cfg.qrisImage) return toast('QRIS belum dikonfigurasi oleh pemilik usaha.', 'err');
-    if (S.metode === 'qris') {
-      const accepted = await confirmModal(
-        'Simpan transaksi QRIS?',
-        'Simpan',
-        'Transaksi belum dianggap lunas. Setelah pelanggan membayar, kasir perlu mencocokkan pembayaran dan mengonfirmasikannya secara manual.',
-      );
-      if (!accepted) return;
-    }
     const customer = S.metode === 'kasbon' ? S.customers.find((entry) => entry.id === S.custId) : null;
     const sale = {
       id: uid(),
@@ -582,7 +563,7 @@ async function checkout() {
       metode: S.metode,
       customerId: null,
       ...(S.account?.email ? { namaKasir: S.account.email } : {}),
-      ...(S.metode === 'qris' ? { statusPembayaran: 'menunggu_konfirmasi' } : {}),
+      ...(S.metode === 'qris' ? { statusPembayaran: 'menunggu_konfirmasi', qrisProvider: 'midtrans' } : {}),
       ...(S.metode === 'tunai' || S.metode === 'transfer' ? { statusPembayaran: 'berhasil' } : {}),
       ...(customer ? { customerName: customer.nama } : {}),
     };
@@ -602,28 +583,139 @@ async function checkout() {
       sale.customerId = S.custId;
       debt = { id: uid(), customerId: S.custId, saleId: sale.id, jumlah: total, jatuhTempo: L.dateToISO(S.jt), catatan: '' };
     }
+    let invoice;
+    if (sale.qrisProvider) {
+      if (!navigator.onLine || total <= 0) throw new Error('Tagihan QRIS memerlukan koneksi internet dan nominal positif.');
+      const account = S.account;
+      const cart = JSON.stringify(S.cart);
+      const key = JSON.stringify([account.storeId, items]);
+      if (S.qrisAttempt?.key !== key) S.qrisAttempt = { key, id: crypto.randomUUID() };
+      sale.id = S.qrisAttempt.id;
+      invoice = await supabase.qrisInvoice('create', account.storeId, sale.id, total);
+      if (S.account !== account || S.metode !== 'qris' || JSON.stringify(S.cart) !== cart || cartTotal() !== total) {
+        throw new Error('Keranjang berubah. Periksa kembali sebelum membuat tagihan.');
+      }
+      if (invoice.state === 'closed') {
+        S.qrisAttempt = null;
+        throw new Error('Tagihan sebelumnya sudah berakhir. Buat tagihan baru.');
+      }
+      if (invoice.state === 'paid') {
+        sale.statusPembayaran = 'berhasil';
+        sale.diverifikasiOleh = 'Midtrans';
+        sale.dibayarPada = invoice.resolvedAt;
+      }
+    }
     await db.atomic(['sales', 'products', 'debts'], (st) => {
       st('sales').put(sale);
       if (debt) st('debts').put(debt);
       items.forEach((i) => db.adjustStock(st, i.productId, -i.qty));
     });
+    S.qrisAttempt = null;
     S.cart = []; S.terima = '';
     await load(); renderPlist(); renderCart();
-    showReceipt(sale);
+    showReceipt(sale, invoice?.image);
   } finally {
     S.checkoutInProgress = false;
     renderCart();
   }
 }
-function showReceipt(sale) {
+function visibleInvoice(id) {
+  const panel = $('#dlg[open] .dynamic-qris');
+  return panel?.dataset.saleId === id ? panel : null;
+}
+
+function displayInvoiceImage(panel, image, id) {
+  const qr = panel.querySelector('img');
+  qr.src = image;
+  qr.hidden = false;
+  const download = panel.querySelector('a');
+  download.href = image;
+  download.download = 'QRIS-' + id + '.png';
+  download.hidden = false;
+}
+
+function showQrisInvoice(sale, image) {
+  const dialog = openDialog(`<section class="dynamic-qris" data-sale-id="${esc(sale.id)}">
+    <header><span>QRIS · Midtrans</span><button type="button" data-close aria-label="Tutup tagihan">×</button></header>
+    <h2>Tagihan ${esc(S.cfg.toko || 'WarungPintar')}</h2>
+    <img hidden alt="Kode QRIS untuk pembayaran ${rp(L.saleTotal(sale))}">
+    <strong>${rp(L.saleTotal(sale))}</strong>
+    <p>Pindai dengan aplikasi bank atau dompet digital Anda.</p>
+    <a class="btn" hidden>Unduh QR</a>
+    <footer role="status">Menunggu konfirmasi pembayaran…</footer></section>`);
+  const panel = dialog.querySelector('.dynamic-qris');
+  if (image) displayInvoiceImage(panel, image, sale.id);
+  void checkQrisInvoice(sale);
+}
+
+const checkingInvoices = new Set();
+async function checkQrisInvoice(sale) {
+  const account = S.account;
+  if (!account || checkingInvoices.has(sale.id)) return;
+  const panel = visibleInvoice(sale.id);
+  if (!navigator.onLine) {
+    if (panel) panel.querySelector('footer').textContent = 'Luring. Status diperiksa saat koneksi kembali.';
+    return;
+  }
+  checkingInvoices.add(sale.id);
+  try {
+    const needsImage = Boolean(panel?.querySelector('img').hidden);
+    const invoice = await supabase.qrisInvoice('status', account.storeId, sale.id, L.saleTotal(sale), needsImage);
+    if (S.account !== account) return;
+    const currentPanel = visibleInvoice(sale.id);
+    if (invoice.state === 'pending') {
+      if (currentPanel) {
+        if (invoice.image) displayInvoiceImage(currentPanel, invoice.image, sale.id);
+        currentPanel.querySelector('footer').textContent = 'Menunggu konfirmasi pembayaran…';
+      }
+      return;
+    }
+    const paid = invoice.state === 'paid';
+    const updated = await db.transitionQrisSale(sale.id, paid ? 'berhasil' : 'dibatalkan', 'Midtrans', invoice);
+    if (S.account !== account) return;
+    await load();
+    render();
+    if (visibleInvoice(sale.id)) showReceipt(updated);
+    toast(paid ? 'Pembayaran QRIS ' + rp(invoice.amount) + ' diterima.' : 'Tagihan QRIS berakhir. Stok telah dikembalikan.');
+  } catch (error) {
+    const currentPanel = visibleInvoice(sale.id);
+    if (S.account === account && currentPanel) {
+      currentPanel.querySelector('footer').textContent = error.message + ' Status akan diperiksa kembali.';
+    }
+  } finally {
+    checkingInvoices.delete(sale.id);
+  }
+}
+
+async function reconcilePendingQris() {
+  if (!S.account || document.hidden) return;
+  const account = S.account;
+  for (const sale of S.sales.filter(s => s.qrisProvider === 'midtrans' && s.statusPembayaran === 'menunggu_konfirmasi')) {
+    if (S.account !== account) break;
+    await checkQrisInvoice(sale);
+  }
+}
+
+setInterval(() => {
+  const sale = S.receipt;
+  if (!document.hidden && sale && visibleInvoice(sale.id)) void checkQrisInvoice(sale);
+}, 8000);
+setInterval(reconcilePendingQris, 45000);
+addEventListener('online', reconcilePendingQris);
+document.addEventListener('visibilitychange', reconcilePendingQris);
+function showReceipt(sale, image) {
   const cust = S.customers.find((c) => c.id === sale.customerId);
   S.receipt = sale;
   const text = L.receiptText(sale, S.cfg.toko);
   const pending = sale.statusPembayaran === 'menunggu_konfirmasi';
+  if (pending && sale.qrisProvider) {
+    showQrisInvoice(sale, image);
+    return;
+  }
   const qris = pending
     ? `<section class="qris-payment"><h3>Tagihan QRIS ${rp(L.saleTotal(sale))}</h3>
         ${S.cfg.qrisImage ? `<img class="qris-preview" src="${esc(S.cfg.qrisImage)}" alt="QRIS statis toko">` : ''}
-        <p>Masukkan nominal ini saat memindai QRIS statis atau saat membuat QRIS dinamis di aplikasi merchant. Cocokkan pembayaran sebelum mengonfirmasi.</p>
+        <p>Tagihan lama menggunakan QRIS statis. Masukkan nominal saat memindai. Cocokkan pembayaran sebelum mengonfirmasi.</p>
         <button class="btn small" type="button" data-act="copy-qris-total" data-id="${esc(sale.id)}">Salin nominal</button>
       </section>`
     : '';
@@ -1321,7 +1413,7 @@ function vPengaturan() {
       <label class="field"><span>Perkiraan waktu pengiriman barang (hari)</span><input id="s-lead" type="number" min="1" max="14" value="${esc(S.cfg.leadDays || 2)}"><small>Digunakan untuk memperkirakan kebutuhan pengisian stok.</small></label>
       <button class="btn primary" data-act="saveprofile">Simpan profil</button>` : '<p class="muted">Pemilik mengelola profil toko, laporan dan akses anggota.</p>'}</section>
   <section class="card"><h2>Rekening transfer</h2><p class="muted small">Informasi rekening ini ditampilkan kepada kasir dan pelanggan saat metode transfer dipilih. Pembayaran tetap perlu diperiksa secara manual.</p>${transferAccountDetails()}</section>
-  ${OWNER() ? `<section class="card"><h2>QRIS toko</h2><p class="muted small">Unggah kode QRIS statis milik toko. Berkas utama disimpan secara privat di Supabase Storage, sedangkan salinan offline disimpan dalam penyimpanan toko terenkripsi. Pembayaran tidak diverifikasi secara otomatis.</p>
+  ${OWNER() ? `<section class="card"><h2>QRIS dinamis</h2><p>Tagihan baru menggunakan QRIS Midtrans. Hubungi pengelola layanan untuk mengaktifkan akun merchant toko.</p></section><section class="card"><h2>QRIS untuk tagihan lama</h2><p class="muted small">Gambar statis ini hanya digunakan untuk menyelesaikan transaksi manual yang sudah dibuat.</p>
     ${S.qrisStorageError ? `<p class="err">Penyimpanan QRIS belum tersedia: ${esc(S.qrisStorageError)}. Pastikan migrasi penyimpanan QRIS telah dijalankan dan koneksi Supabase tersedia.</p>` : ''}
     <p class="qris-state">${S.cfg.qrisImage ? '<span class="chip ok">QRIS tersedia</span>' : '<span class="chip warn">Belum dikonfigurasi</span>'}</p>
     ${S.cfg.qrisImage ? `<img class="qris-preview" src="${esc(S.cfg.qrisImage)}" alt="Pratinjau QRIS toko"><div class="row wrap"><label class="btn">Ganti gambar<input id="qris-file" type="file" accept="image/png,image/jpeg,.png,.jpg,.jpeg" hidden></label><button class="btn danger" data-act="delete-qris">Hapus QRIS</button></div>` : `<label class="btn">Pilih gambar QRIS<input id="qris-file" type="file" accept="image/png,image/jpeg,.png,.jpg,.jpeg" hidden></label>`}
@@ -1471,7 +1563,7 @@ const A = {
   'cancel-qris-preview': () => { S.qrisPreview = ''; S.qrisFile = null; render(); },
   'delete-qris': async () => {
     if (!OWNER()) return toast('Hanya pemilik yang dapat menghapus QRIS toko.', 'err');
-    if (!(await confirmModal('Hapus QRIS toko?', 'Hapus QRIS', 'Kasir tidak dapat membuat transaksi QRIS baru sampai gambar QRIS disimpan kembali.'))) return;
+    if (!(await confirmModal('Hapus QRIS toko?', 'Hapus QRIS', 'Gambar untuk tagihan QRIS statis lama akan dihapus.'))) return;
     if (!navigator.onLine) return toast('Koneksi internet diperlukan untuk menghapus QRIS dari penyimpanan toko.', 'err');
     await supabase.deleteStoreQris(S.account.storeId);
     await setCfg('qrisImage', '');
@@ -1528,7 +1620,7 @@ const A = {
     try {
       await cloud.disconnect();
     } finally {
-      S.account = null; S.authFlow = null; S.cart = [];
+      S.account = null; S.authFlow = null; S.cart = []; S.qrisAttempt = null;
       for (const name of ['products', 'sales', 'purchases', 'expenses', 'customers', 'debts', 'payments', 'withdrawals']) S[name] = [];
       S.cfg = {}; S.receipt = null; S.recoveryCode = null; S.qrisPreview = ''; S.qrisFile = null;
       renderAuth('Anda sudah keluar. Data lokal tetap terenkripsi.');
@@ -1709,6 +1801,7 @@ function netStatus() {
       ? 'Tidak ada koneksi internet. Data offline tersedia di perangkat ini.'
         : 'Tidak ada koneksi internet. Fitur masuk secara offline belum tersedia di perangkat ini.';
   el.setAttribute('aria-label', el.title);
+  if (S.account && S.metode === 'qris') renderCart();
   const sync = $('#sync');
   if (sync && S.account && !on) { sync.textContent = 'Luring — tersimpan terenkripsi'; sync.className = 'chip warn'; }
 }

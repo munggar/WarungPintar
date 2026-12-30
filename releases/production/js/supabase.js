@@ -330,3 +330,16 @@ export function clearSession() {
 export function getAccessToken() {
   return savedSession()?.access_token || null;
 }
+
+export async function qrisInvoice(action, storeId, saleId, amount, image = false) {
+  const { result } = await request('/functions/v1/qris-invoice', {
+    method: 'POST', body: JSON.stringify({ action, storeId, saleId, amount, image }),
+  });
+  if (result?.saleId !== saleId || result.amount !== amount || !['pending', 'paid', 'closed'].includes(result.state)) {
+    throw new Error('Status tagihan QRIS tidak sesuai.');
+  }
+  if (result.state === 'pending' && (image || action === 'create') && !/^data:image\/png;base64,[\w+/=]+$/.test(result.image || '')) {
+    throw new Error('Kode QR belum tersedia.');
+  }
+  return result;
+}
