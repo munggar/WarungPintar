@@ -159,12 +159,12 @@ export async function login(email, password) {
 export async function resendConfirmation(email) {
   const normalizedEmail = String(email || '').trim().toLowerCase();
   if (!normalizedEmail) throw new Error('Masukkan alamat email akun terlebih dahulu.');
-  const { result } = await request('/auth/v1/resend', {
+  const redirectTo = location.origin + location.pathname;
+  const { result } = await request(`/auth/v1/resend?redirect_to=${encodeURIComponent(redirectTo)}`, {
     method: 'POST',
     body: JSON.stringify({
       type: 'signup',
       email: normalizedEmail,
-      options: { emailRedirectTo: location.origin + location.pathname },
     }),
   }, false);
   return result;

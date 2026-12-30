@@ -56,13 +56,12 @@ test('resend confirmation normalizes the email and uses the production redirect 
 
   try {
     await resendConfirmation(' Owner@Example.TEST ');
-    assert.match(captured.url, /\/auth\/v1\/resend$/);
+    assert.match(captured.url, /\/auth\/v1\/resend\?redirect_to=https%3A%2F%2Fwarungpintar-jjd1\.onrender\.com%2F$/);
     assert.equal(captured.options.method, 'POST');
     assert.equal(captured.options.headers.get('apikey')?.startsWith('sb_publishable_'), true);
     assert.deepEqual(JSON.parse(captured.options.body), {
       type: 'signup',
       email: 'owner@example.test',
-      options: { emailRedirectTo: 'https://warungpintar-jjd1.onrender.com/' },
     });
   } finally {
     globalThis.fetch = previousFetch;
